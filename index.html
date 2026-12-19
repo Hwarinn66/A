@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hitung pipa</title>
+  <meta name="description" content="Hitung ujung pipa dari foto. Seluruh perhitungan berjalan di HP, foto tidak dikirim ke mana pun.">
+  <meta name="theme-color" content="#F5B800">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Hitung pipa</h1>
+    <p>Hitung ujung pipa dari foto, langsung di HP.</p>
+  </header>
+
+  <main>
+    <section class="photo" aria-label="Foto tumpukan pipa">
+      <div id="empty" class="empty">
+        <p class="empty-text">Foto tumpukan dari depan, tegak lurus ke ujung pipa.</p>
+        <div class="actions">
+          <button type="button" id="btnCam" class="btn primary">Ambil foto</button>
+          <button type="button" id="btnGal" class="btn">Pilih dari galeri</button>
+        </div>
+      </div>
+      <div id="stage" class="stage" hidden>
+        <canvas id="cv" aria-label="Foto dengan hasil deteksi"></canvas>
+        <div id="busy" class="stripes" aria-hidden="true"></div>
+      </div>
+      <input id="inCam" type="file" accept="image/*" capture="environment" hidden>
+      <input id="inGal" type="file" accept="image/*" hidden>
+    </section>
+
+    <section id="panel" class="panel" hidden>
+      <div id="colorBox">
+        <fieldset class="seg" aria-label="Cara mengenali warna pelindung">
+          <legend>Warna pelindung</legend>
+          <label><input type="radio" name="color" value="auto" checked><span>Otomatis</span></label>
+          <label><input type="radio" name="color" value="samples"><span>Pilih dari foto</span></label>
+        </fieldset>
+        <div id="chips" class="chips" hidden></div>
+      </div>
+
+      <div class="tools" role="group" aria-label="Alat di atas foto">
+        <button type="button" class="tool" data-tool="area">Batasi area</button>
+        <button type="button" class="tool" data-tool="add">Tambah pipa</button>
+        <button type="button" class="tool" data-tool="del">Hapus pipa</button>
+        <button type="button" class="tool" id="btnMask" aria-pressed="false">Lihat warna</button>
+      </div>
+      <p id="hint" class="hint" aria-live="polite"></p>
+
+      <button type="button" id="btnRun" class="btn primary wide">Hitung pipa</button>
+      <p id="msg" class="msg" role="status" aria-live="polite" hidden></p>
+
+      <section class="tally" aria-live="polite">
+        <div class="tally-n"><span id="count">0</span></div>
+        <div class="tally-t">
+          <p class="tally-label">pipa</p>
+          <p id="detail" class="tally-detail">Belum dihitung</p>
+        </div>
+      </section>
+
+      <div class="save">
+        <label for="note" class="sr">Catatan tumpukan</label>
+        <input id="note" type="text" placeholder="Catatan, mis. blok C ukuran 8 inci" maxlength="80" autocomplete="off">
+        <div class="actions">
+          <button type="button" id="btnSave" class="btn">Simpan hasil</button>
+          <button type="button" id="btnPng" class="btn">Unduh gambar</button>
+        </div>
+      </div>
+
+      <details class="adv">
+        <summary>Pengaturan lanjutan</summary>
+        <div class="adv-body">
+          <label class="row"><input type="checkbox" id="autoSize" checked><span>Ukuran pipa otomatis</span></label>
+          <label class="slider" id="sizeBox" hidden>
+            <span>Ukuran pipa <output id="sizeOut"></output></span>
+            <input type="range" id="size" min="0.8" max="6" step="0.1" value="2.5">
+          </label>
+          <label class="slider">
+            <span>Sensitivitas <output id="sensOut"></output></span>
+            <input type="range" id="sens" min="0" max="100" step="5" value="50">
+          </label>
+          <label class="slider sel">
+            <span>Ketelitian foto</span>
+            <select id="res">
+              <option value="640">Cepat (640 px)</option>
+              <option value="800" selected>Seimbang (800 px)</option>
+              <option value="1100">Teliti (1100 px)</option>
+            </select>
+          </label>
+          <button type="button" id="btnNew" class="btn">Ganti foto</button>
+        </div>
+      </details>
+    </section>
+
+    <section id="hist" class="hist" hidden>
+      <div class="hist-head">
+        <h2>Riwayat</h2>
+        <div class="hist-actions">
+          <button type="button" id="btnCsv" class="link">Unduh CSV</button>
+          <button type="button" id="btnClear" class="link">Hapus semua</button>
+        </div>
+      </div>
+      <ul id="histList"></ul>
+    </section>
+  </main>
+
+  <footer class="foot">Foto diproses di HP ini dan tidak dikirim ke mana pun.</footer>
+
+  <script src="detector.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
