@@ -515,16 +515,79 @@
     if (confirm('Hapus semua riwayat di HP ini?')) { storeHist([]); renderHist(); }
   });
 
+  // waktu setempat untuk nama berkas, mis. 20261220-1934
+  function stamp() {
+    const d = new Date(), p = (v) => String(v).padStart(2, '0');
+    return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes());
+  }
+
+  /* Pecah teks menjadi baris yang muat dalam lebar tertentu. */
+  function wrapText(x, text, maxW, maxLines) {
+    const words = text.split(/\s+/).filter(Boolean), lines = [];
+    let line = '';
+    for (const wd of words) {
+      const t = line ? line + ' ' + wd : wd;
+      if (x.measureText(t).width <= maxW) { line = t; continue; }
+      if (line) lines.push(line);
+      line = wd;
+      while (x.measureText(line).width > maxW) {           // kata yang terlalu panjang dipotong
+        let k = line.length - 1;
+        while (k > 1 && x.measureText(line.slice(0, k)).width > maxW) k--;
+        lines.push(line.slice(0, k)); line = line.slice(k);
+      }
+    }
+    if (line) lines.push(line);
+    if (lines.length > maxLines) {
+      lines.length = maxLines;
+      let last = lines[maxLines - 1];
+      while (last && x.measureText(last + '…').width > maxW) last = last.slice(0, -1);
+      lines[maxLines - 1] = last + '…';
+    }
+    return lines;
+  }
+
+  /* Gambar yang disimpan: foto dengan lingkaran, lalu pita di bawahnya berisi
+     jumlah pipa, catatan, dan waktu. Pita di bawah foto supaya tidak menutupi pipa. */
   el.btnPng.addEventListener('click', () => {
     if (!st.work) return;
-    const c = document.createElement('canvas'); c.width = st.w; c.height = st.h;
-    const x = c.getContext('2d'); x.drawImage(el.cv, 0, 0);
-    const label = total() + ' pipa', fs = Math.round(st.w / 14);
-    x.font = '700 ' + fs + 'px Bahnschrift, "Arial Narrow", system-ui, sans-serif';
-    const tw = x.measureText(label).width, pad = fs * 0.3;
-    x.fillStyle = '#2A2E33'; x.fillRect(0, 0, tw + pad * 2, fs + pad * 1.6);
-    x.fillStyle = '#F5B800'; x.textBaseline = 'top'; x.fillText(label, pad, pad * 0.8);
-    c.toBlob((b) => download(b, 'hitung-pipa-' + total() + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '') + '.png'), 'image/png');
+    // gambar ulang tanpa pegangan kotak dan dengan garis ukuran normal
+    const keepTool = st.tool, keepZ = st.z;
+    st.tool = null; st.z = { s: 1, tx: 0, ty: 0 }; render();
+    const w = st.w, pad = Math.round(w * 0.03);
+    const fsN = Math.round(w / 13), fsT = Math.round(w / 30), fsD = Math.round(w / 42);
+    const FONT = 'Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif';
+    const tmp = document.createElement('canvas').getContext('2d');
+    tmp.font = '500 ' + fsT + 'px ' + FONT;
+    const note = el.note.value.trim();
+    const lines = note ? wrapText(tmp, note, w - pad * 2, 4) : [];
+    const lh = Math.round(fsT * 1.3);
+    const band = pad + fsN + (lines.length ? Math.round(pad * 0.5) + lines.length * lh : 0) + Math.round(pad * 0.5) + fsD + pad;
+
+    const c = document.createElement('canvas'); c.width = w; c.height = st.h + band;
+    const x = c.getContext('2d');
+    x.drawImage(el.cv, 0, 0);
+    st.tool = keepTool; st.z = keepZ; render();
+
+    const y0 = st.h;
+    x.fillStyle = '#2A2E33'; x.fillRect(0, y0, w, band);
+    x.fillStyle = '#F5B800'; x.fillRect(0, y0, w, Math.max(4, Math.round(w / 200)));   // garis kuning pemisah
+    x.textBaseline = 'top';
+    let y = y0 + pad;
+    x.font = '700 ' + fsN + 'px ' + FONT; x.fillStyle = '#F5B800';
+    x.fillText(total() + ' pipa', pad, y);
+    y += fsN;
+    if (lines.length) {
+      y += Math.round(pad * 0.5);
+      x.font = '500 ' + fsT + 'px ' + FONT; x.fillStyle = '#F1F2F0';
+      lines.forEach((ln, i) => x.fillText(ln, pad, y + i * lh));
+      y += lines.length * lh;
+    }
+    y += Math.round(pad * 0.5);
+    x.font = '400 ' + fsD + 'px ' + FONT; x.fillStyle = '#A9AEB3';
+    x.fillText(new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }), pad, y);
+
+    const slug = note ? '-' + note.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : '';
+    c.toBlob((bl) => download(bl, 'hitung-pipa-' + total() + slug + '-' + stamp() + '.png'), 'image/png');
   });
 
   async function download(blob, name) {
