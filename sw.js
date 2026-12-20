@@ -1,11 +1,17 @@
 /* sw.js: simpan berkas situs di HP supaya bisa dibuka tanpa sinyal.
-   Strategi: tampilkan versi tersimpan dulu, lalu perbarui di latar belakang.
+   Strategi: ambil dari jaringan dulu supaya versi terbaru langsung tampil;
+   kalau tidak ada sinyal, pakai salinan tersimpan.
    Naikkan VERSI setiap kali berkas situs diubah. */
-const VERSI = 'hitung-pipa-v4';
+const VERSI = 'hitung-pipa-v5';
 const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSI).then((c) => c.addAll(BERKAS)).then(() => self.skipWaiting()));
+  // cache: 'reload' supaya tidak menyimpan salinan lama dari cache browser
+  e.waitUntil(
+    caches.open(VERSI)
+      .then((c) => c.addAll(BERKAS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -20,14 +26,11 @@ self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(
-    caches.open(VERSI).then((cache) =>
-      cache.match(req, { ignoreSearch: true }).then((hit) => {
-        const jaringan = fetch(req).then((res) => {
-          if (res && res.ok) cache.put(req, res.clone());
-          return res;
-        }).catch(() => hit);
-        return hit || jaringan;
+    fetch(req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res && res.ok) { const copy = res.clone(); caches.open(VERSI).then((c) => c.put(req, copy)); }
+        return res;
       })
-    )
+      .catch(() => caches.match(req, { ignoreSearch: true }).then((hit) => hit || caches.match('index.html')))
   );
 });

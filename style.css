@@ -65,9 +65,21 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
 .empty-text { margin: 0; font-size: 18px; max-width: 28ch; }
 
 .stage { position: relative; border: 2px solid var(--line); border-radius: var(--r); background: #000; overflow: hidden; }
-#cv { display: block; width: 100%; height: auto; touch-action: pan-y; }
-#cv.drawing { touch-action: none; cursor: crosshair; }
+#cv { display: block; width: 100%; height: auto; touch-action: pan-y; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#cv.lock { touch-action: none; }
+#cv.drawing { cursor: crosshair; }
+#cv.pan { cursor: grab; }
 #cv.pick, #cv.addmode, #cv.delmode { cursor: pointer; }
+
+/* tombol perbesar di pojok foto */
+.zoom { position: absolute; top: 8px; right: 8px; display: grid; gap: 6px; }
+.zoom button {
+  appearance: none; width: 44px; height: 44px; padding: 0;
+  border: 2px solid #1B1E21; border-radius: var(--r);
+  background: rgba(241, 242, 240, .92); color: #1B1E21;
+  font: 700 24px/1 system-ui, sans-serif; cursor: pointer;
+}
+.zoom button:disabled { opacity: .4; cursor: default; }
 
 /* pita garis miring: tanda sedang menghitung */
 .stripes {
@@ -130,7 +142,9 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
   background: var(--panel); color: var(--ink); font: 600 16px system-ui, sans-serif; cursor: pointer;
 }
 .tool[aria-pressed="true"] { background: var(--steel); color: #fff; }
-.hint { margin: -6px 0 0; min-height: 1.45em; color: var(--ink-soft); font-size: 15px; }
+.hintrow { display: flex; align-items: flex-start; gap: 8px; margin-top: -6px; }
+.hint { flex: 1; margin: 0; padding-top: 8px; min-height: 1.45em; color: var(--ink-soft); font-size: 15px; }
+.hint-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
 .msg { margin: 0; padding: 10px 12px; border-left: 6px solid var(--danger); background: var(--panel); font-size: 15px; }
 
 /* ---------- papan tally ---------- */
@@ -144,12 +158,12 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
   content: ""; flex: 0 0 14px;
   background: repeating-linear-gradient(135deg, var(--yellow) 0 10px, #1B1E21 10px 20px);
 }
-.tally-n { flex: 1 1 auto; padding: 8px 16px 4px; display: flex; align-items: center; min-width: 0; }
+.tally-n { flex: 0 0 auto; padding: 8px 14px 4px 16px; display: flex; align-items: center; }
 #count {
-  font: 700 clamp(72px, 26vw, 132px)/1 var(--num);
+  font: 700 clamp(64px, 22vw, 132px)/1 var(--num);
   color: var(--yellow); font-variant-numeric: tabular-nums; letter-spacing: -.01em;
 }
-.tally-t { flex: 0 0 auto; align-self: center; padding: 0 16px 0 0; max-width: 11em; }
+.tally-t { flex: 1 1 auto; min-width: 0; align-self: center; padding: 8px 14px 8px 0; }
 .tally-label { margin: 0; font: 700 22px/1.1 var(--num); }
 .tally-detail { margin: 4px 0 0; color: #C9CED2; font-size: 14px; line-height: 1.35; }
 

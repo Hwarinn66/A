@@ -23,16 +23,18 @@ Agar muncul sebagai aplikasi: di Chrome Android pilih menu **Tambahkan ke layar 
 
 ## Setelah mengubah berkas
 
-Ubah angka `VERSI` di `sw.js` (misalnya `hitung-pipa-v2`) setiap kali ada berkas yang berubah. Tanpa itu, HP yang sudah pernah membuka situs bisa terus menampilkan versi lama.
+Ubah angka `VERSI` di `sw.js` setiap kali ada berkas yang berubah, supaya salinan untuk pemakaian tanpa sinyal ikut diperbarui. Selama ada sinyal, HP selalu mengambil versi terbaru dari GitHub.
 
 ## Cara memakai
 
 1. Ambil foto tumpukan dari depan, tegak lurus ke ujung pipa.
 2. Situs ini khusus pipa **berpelindung** (ujung pipa bertutup warna).
 3. Biarkan warna **Otomatis**. Kalau latar punya benda berwarna lain (rumput, palang kuning), pakai **Batasi area** atau pilih **Pilih dari foto** lalu ketuk satu pelindung.
+   - **Batasi area**: seret di foto untuk membuat kotak. Kotak bisa digeser dari bagian dalamnya, dan ukurannya diubah dari sudut atau sisinya. Hasil dihitung ulang otomatis setiap kotak berubah. **Hapus area** mengembalikan hitungan ke seluruh foto.
+   - Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
 4. Ketuk **Hitung pipa**.
 5. Periksa lingkaran di foto. Garis penuh berarti pipa terdeteksi dari tepinya. Garis putus-putus berarti pipa yang masuk ke dalam, ditemukan dari celah di antara pipa lain. Pipa yang terpotong tepi foto tetap dihitung bila kira-kira separuhnya masuk foto.
-6. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa**, lalu **Simpan hasil** atau **Unduh gambar**.
+6. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah ketuk bisa dibatalkan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**.
 
 ## Yang belum ada
 

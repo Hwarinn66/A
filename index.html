@@ -28,6 +28,10 @@
       </div>
       <div id="stage" class="stage" hidden>
         <canvas id="cv" aria-label="Foto dengan hasil deteksi"></canvas>
+        <div class="zoom" role="group" aria-label="Perbesar foto">
+          <button type="button" id="btnZoomIn" aria-label="Perbesar foto">+</button>
+          <button type="button" id="btnZoomOut" aria-label="Perkecil foto" disabled>−</button>
+        </div>
         <div id="busy" class="stripes" aria-hidden="true"></div>
       </div>
       <input id="inCam" type="file" accept="image/*" capture="environment" hidden>
@@ -50,7 +54,13 @@
         <button type="button" class="tool" data-tool="del">Hapus pipa</button>
         <button type="button" class="tool" id="btnMask" aria-pressed="false">Lihat warna</button>
       </div>
-      <p id="hint" class="hint" aria-live="polite"></p>
+      <div class="hintrow">
+        <p id="hint" class="hint" aria-live="polite"></p>
+        <div class="hint-actions">
+          <button type="button" id="btnUndo" class="link" hidden>Urungkan</button>
+          <button type="button" id="btnClearArea" class="link" hidden>Hapus area</button>
+        </div>
+      </div>
 
       <button type="button" id="btnRun" class="btn primary wide">Hitung pipa</button>
       <p id="msg" class="msg" role="status" aria-live="polite" hidden></p>

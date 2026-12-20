@@ -8,6 +8,7 @@
     inCam: $('#inCam'), inGal: $('#inGal'), btnCam: $('#btnCam'), btnGal: $('#btnGal'), btnNew: $('#btnNew'),
     panel: $('#panel'), colorBox: $('#colorBox'), chips: $('#chips'),
     tools: Array.from(document.querySelectorAll('.tool[data-tool]')), btnMask: $('#btnMask'), hint: $('#hint'),
+    btnUndo: $('#btnUndo'), btnClearArea: $('#btnClearArea'), btnZoomIn: $('#btnZoomIn'), btnZoomOut: $('#btnZoomOut'),
     btnRun: $('#btnRun'), msg: $('#msg'), count: $('#count'), detail: $('#detail'),
     note: $('#note'), btnSave: $('#btnSave'), btnPng: $('#btnPng'),
     autoSize: $('#autoSize'), sizeBox: $('#sizeBox'), size: $('#size'), sizeOut: $('#sizeOut'),
@@ -17,17 +18,20 @@
 
   const st = {
     src: null, srcUrl: null, work: null, w: 0, h: 0,
-    mode: 'cap', colorMode: 'auto', samples: [],
-    roi: null, draft: null, tool: null,
+    colorMode: 'auto', samples: [],
+    roi: null, tool: null,
     auto: [], removed: new Set(), added: [], radius: null, counted: false,
-    showMask: false, maskCanvas: null, busy: false
+    showMask: false, maskCanvas: null, busy: false,
+    undo: [], z: { s: 1, tx: 0, ty: 0 }
   };
 
   const HINTS = {
-    area: 'Seret di foto untuk memilih area hitung. Ketuk sekali untuk menghapus area.',
+    area: 'Seret di foto untuk membuat kotak area hitung.',
+    areaEdit: 'Geser kotak dari bagian dalamnya. Tarik sudut atau sisinya untuk mengubah ukuran.',
     add: 'Ketuk di foto tempat pipa yang terlewat.',
     del: 'Ketuk lingkaran yang salah untuk menghapusnya.',
-    pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.'
+    pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
+    idle: 'Cubit foto dengan dua jari, atau pakai tombol +, untuk memperbesar.'
   };
 
   /* ---------- foto ---------- */
@@ -46,7 +50,9 @@
     }
     if (st.srcUrl) URL.revokeObjectURL(st.srcUrl);
     st.src = img; st.srcUrl = url;
+    st.tool = null;
     resetResults(true);
+    setZoom(1, 0, 0);
     buildWork();
     el.empty.hidden = true; el.stage.hidden = false; el.panel.hidden = false; el.hist.hidden = false;
     refreshUI(); render();
@@ -65,8 +71,8 @@
   }
 
   function resetResults(full) {
-    st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false;
-    if (full) { st.samples = []; st.roi = null; st.draft = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
+    st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = [];
+    if (full) { st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
     updateTally();
   }
 
@@ -82,7 +88,8 @@
       if (mc) ctx.drawImage(mc, 0, 0);
     }
 
-    const roi = st.draft || st.roi;
+    const z = st.z.s;
+    const roi = st.roi;
     if (roi) {
       ctx.save();
       ctx.fillStyle = 'rgba(0,0,0,.5)';
@@ -90,14 +97,23 @@
       ctx.rect(0, 0, st.w, st.h);
       ctx.rect(roi.x, roi.y, roi.w, roi.h);
       ctx.fill('evenodd');
-      ctx.setLineDash([10, 6]);
-      ctx.lineWidth = Math.max(3, st.w / 260);
+      const lwr = Math.max(2, st.w / 260) / z;
+      ctx.setLineDash([lwr * 3.5, lwr * 2]);
+      ctx.lineWidth = lwr;
       ctx.strokeStyle = '#F5B800';
       ctx.strokeRect(roi.x, roi.y, roi.w, roi.h);
+      if (st.tool === 'area') {                  // pegangan di sudut untuk mengubah ukuran
+        ctx.setLineDash([]);
+        const hs = cssToCanvas(16);
+        ctx.fillStyle = '#F5B800'; ctx.strokeStyle = '#1B1E21'; ctx.lineWidth = cssToCanvas(2);
+        [[roi.x, roi.y], [roi.x + roi.w, roi.y], [roi.x, roi.y + roi.h], [roi.x + roi.w, roi.y + roi.h]].forEach(([x, y]) => {
+          ctx.fillRect(x - hs / 2, y - hs / 2, hs, hs); ctx.strokeRect(x - hs / 2, y - hs / 2, hs, hs);
+        });
+      }
       ctx.restore();
     }
 
-    const lw = Math.max(2, st.w / 330);
+    const lw = Math.max(1, Math.max(2, st.w / 330) / Math.sqrt(z));
     ctx.lineWidth = lw;
     ctx.strokeStyle = '#2BE37A';
     st.auto.forEach((c, i) => {
@@ -133,7 +149,6 @@
 
   function detectOptions() {
     return {
-      mode: st.mode,
       colorMode: st.colorMode,
       samples: st.samples,
       roi: st.roi,
@@ -144,7 +159,7 @@
 
   async function run() {
     if (!st.work || st.busy) return;
-    if (st.colorMode === 'samples' && st.mode === 'cap' && !st.samples.length) {
+    if (st.colorMode === 'samples' && !st.samples.length) {
       showMsg('Ketuk satu pelindung di foto dulu untuk mengambil warnanya, atau pilih warna Otomatis.');
       return;
     }
@@ -157,14 +172,14 @@
       if (res.error) {
         showMsg('Ukuran pipa tidak terdeteksi. Buka Pengaturan lanjutan, matikan ukuran otomatis, dan atur ukuran pipa.');
       } else {
-        st.auto = res.circles; st.removed = new Set(); st.added = [];
+        st.auto = res.circles; st.removed = new Set(); st.added = []; st.undo = [];
         st.radius = res.radius; st.counted = true; st.ms = performance.now() - t0;
         if (!res.circles.length) showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas atau pilih warna pelindung dari foto.');
       }
     } catch (e) {
       showMsg('Perhitungan gagal. Coba turunkan ketelitian foto di Pengaturan lanjutan.');
     }
-    setBusy(false); updateTally(); render();
+    setBusy(false); updateTally(); refreshUI(); render();
   }
 
   function setBusy(b) {
@@ -189,65 +204,207 @@
 
   /* ---------- interaksi di foto ---------- */
 
+  // ukuran layar (px CSS) -> piksel foto, mengikuti zoom
+  function cssToCanvas(px) {
+    const r = el.cv.getBoundingClientRect();
+    return r.width ? px * st.w / r.width : px;
+  }
   function toCanvas(ev) {
     const r = el.cv.getBoundingClientRect();
-    return { x: (ev.clientX - r.left) * el.cv.width / r.width, y: (ev.clientY - r.top) * el.cv.height / r.height };
+    return { x: (ev.clientX - r.left) * st.w / r.width, y: (ev.clientY - r.top) * st.h / r.height };
   }
 
-  let drag = null;
+  /* zoom: s = skala, tx/ty = geseran dalam px CSS. Foto selalu menutupi bingkai. */
+  function setZoom(s, tx, ty) {
+    const W = el.stage.clientWidth, H = el.cv.offsetHeight || W;
+    s = Math.min(8, Math.max(1, s));
+    if (s < 1.02) { s = 1; tx = 0; ty = 0; }
+    tx = Math.min(0, Math.max(W - W * s, tx));
+    ty = Math.min(0, Math.max(H - H * s, ty));
+    st.z = { s, tx, ty };
+    el.cv.style.transform = s === 1 ? '' : 'translate(' + tx + 'px,' + ty + 'px) scale(' + s + ')';
+    el.btnZoomOut.disabled = s === 1;
+    el.btnZoomIn.disabled = s >= 8;
+    refreshUI(); render();
+  }
+  // perbesar/perkecil dengan titik (px CSS relatif bingkai) tetap di tempat
+  function zoomAt(s, cx, cy) {
+    const z = st.z, k = Math.min(8, Math.max(1, s)) / z.s;
+    setZoom(z.s * k, cx - (cx - z.tx) * k, cy - (cy - z.ty) * k);
+  }
+  el.btnZoomIn.addEventListener('click', () => zoomAt(st.z.s * 1.6, el.stage.clientWidth / 2, el.cv.offsetHeight / 2));
+  el.btnZoomOut.addEventListener('click', () => zoomAt(st.z.s / 1.6, el.stage.clientWidth / 2, el.cv.offsetHeight / 2));
+  window.addEventListener('resize', () => { if (st.work) setZoom(st.z.s, st.z.tx, st.z.ty); });
+
+  const ptrs = new Map();       // jari/penunjuk yang sedang menekan foto
+  let g = null;                 // gerakan satu jari yang sedang berjalan
+  let pinch = null;             // gerakan dua jari
+  let ignoreUntilUp = false;    // setelah dua jari, abaikan sisa jari sampai semua diangkat
+
+  function stagePoint(ev) {
+    const r = el.stage.getBoundingClientRect();
+    return { x: ev.clientX - r.left - el.stage.clientLeft, y: ev.clientY - r.top - el.stage.clientTop };
+  }
+
+  function clampRoi(r) {
+    const min = st.w / 12;
+    let { x, y, w, h } = r;
+    w = Math.max(min, Math.min(st.w, w)); h = Math.max(min, Math.min(st.h, h));
+    x = Math.max(0, Math.min(st.w - w, x)); y = Math.max(0, Math.min(st.h - h, y));
+    return { x, y, w, h };
+  }
+
+  // bagian kotak yang disentuh: sisi/sudut (ubah ukuran), dalam (geser), atau di luar
+  function roiHit(p) {
+    const r = st.roi; if (!r) return null;
+    const t = cssToCanvas(22);
+    const inX = p.x > r.x - t && p.x < r.x + r.w + t, inY = p.y > r.y - t && p.y < r.y + r.h + t;
+    if (!inX || !inY) return null;
+    const e = {
+      l: Math.abs(p.x - r.x) < t, r: Math.abs(p.x - (r.x + r.w)) < t,
+      t: Math.abs(p.y - r.y) < t, b: Math.abs(p.y - (r.y + r.h)) < t
+    };
+    if (e.l && e.r) { e.l = p.x < r.x + r.w / 2; e.r = !e.l; }
+    if (e.t && e.b) { e.t = p.y < r.y + r.h / 2; e.b = !e.t; }
+    if (e.l || e.r || e.t || e.b) return { kind: 'resize', e };
+    if (p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h) return { kind: 'move' };
+    return null;
+  }
+
   el.cv.addEventListener('pointerdown', (ev) => {
-    if (!st.work) return;
-    const p = toCanvas(ev);
-    drag = { x0: p.x, y0: p.y, x: p.x, y: p.y, id: ev.pointerId, moved: false };
-    if (st.tool === 'area') { el.cv.setPointerCapture(ev.pointerId); st.draft = { x: p.x, y: p.y, w: 0, h: 0 }; }
+    if (!st.work || st.busy) return;
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    ptrs.set(ev.pointerId, stagePoint(ev));
+    try { el.cv.setPointerCapture(ev.pointerId); } catch (e) { /* abaikan */ }
+
+    if (ptrs.size === 2) {                       // jari kedua: batalkan aksi satu jari, mulai cubit
+      if (g && g.roi0) { st.roi = g.roi0; render(); }
+      g = null; ignoreUntilUp = true;
+      const [a, b] = Array.from(ptrs.values());
+      pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, z0: { ...st.z } };
+      return;
+    }
+    if (ptrs.size > 2 || ignoreUntilUp) return;
+
+    const p = toCanvas(ev), sp = stagePoint(ev);
+    g = { p0: p, sp0: sp, moved: false, kind: 'tap' };
+    if (st.tool === 'area') {
+      const hit = roiHit(p);
+      g.roi0 = st.roi ? { ...st.roi } : null;
+      g.kind = hit ? hit.kind : 'draw';
+      if (hit && hit.e) g.e = hit.e;
+    } else if (st.z.s > 1) {
+      g.kind = 'pan'; g.z0 = { ...st.z };       // saat diperbesar, seret = geser foto; ketuk tetap berfungsi
+    }
   });
+
   el.cv.addEventListener('pointermove', (ev) => {
-    if (!drag || ev.pointerId !== drag.id) return;
-    const p = toCanvas(ev);
-    drag.x = p.x; drag.y = p.y;
-    if (Math.hypot(p.x - drag.x0, p.y - drag.y0) > st.w / 60) drag.moved = true;
-    if (st.tool === 'area') {
-      st.draft = { x: Math.min(drag.x0, p.x), y: Math.min(drag.y0, p.y), w: Math.abs(p.x - drag.x0), h: Math.abs(p.y - drag.y0) };
+    if (!ptrs.has(ev.pointerId)) return;
+    ptrs.set(ev.pointerId, stagePoint(ev));
+
+    if (pinch && ptrs.size >= 2) {
+      const [a, b] = Array.from(ptrs.values());
+      const d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const z0 = pinch.z0, s = Math.min(8, Math.max(1, z0.s * d / pinch.d0)), k = s / z0.s;
+      setZoom(s, m.x - (pinch.m0.x - z0.tx) * k, m.y - (pinch.m0.y - z0.ty) * k);
+      return;
+    }
+    if (!g || ignoreUntilUp) return;
+
+    const p = toCanvas(ev), sp = stagePoint(ev);
+    if (Math.hypot(sp.x - g.sp0.x, sp.y - g.sp0.y) > 8) g.moved = true;
+    if (!g.moved) return;
+    const dx = p.x - g.p0.x, dy = p.y - g.p0.y;
+
+    if (g.kind === 'draw') {
+      st.roi = { x: Math.min(g.p0.x, p.x), y: Math.min(g.p0.y, p.y), w: Math.abs(dx), h: Math.abs(dy) };
       render();
+    } else if (g.kind === 'move') {
+      st.roi = clampRoi({ x: g.roi0.x + dx, y: g.roi0.y + dy, w: g.roi0.w, h: g.roi0.h });
+      render();
+    } else if (g.kind === 'resize') {
+      const r0 = g.roi0, min = st.w / 12;
+      let x0 = r0.x, y0 = r0.y, x1 = r0.x + r0.w, y1 = r0.y + r0.h;
+      if (g.e.l) x0 = Math.max(0, Math.min(x1 - min, x0 + dx));
+      if (g.e.r) x1 = Math.min(st.w, Math.max(x0 + min, x1 + dx));
+      if (g.e.t) y0 = Math.max(0, Math.min(y1 - min, y0 + dy));
+      if (g.e.b) y1 = Math.min(st.h, Math.max(y0 + min, y1 + dy));
+      st.roi = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+      render();
+    } else if (g.kind === 'pan') {
+      setZoom(g.z0.s, g.z0.tx + sp.x - g.sp0.x, g.z0.ty + sp.y - g.sp0.y);
     }
   });
-  el.cv.addEventListener('pointercancel', () => { drag = null; if (st.draft) { st.draft = null; render(); } });
-  el.cv.addEventListener('pointerup', (ev) => {
-    if (!drag || ev.pointerId !== drag.id) return;
-    const d = drag; drag = null;
-    if (st.tool === 'area') {
-      const dr = st.draft; st.draft = null;
-      st.roi = (d.moved && dr && dr.w > st.w / 12 && dr.h > st.w / 12) ? dr : null;
-      st.maskCanvas = null; render(); return;
+
+  function endPointer(ev, cancelled) {
+    if (!ptrs.has(ev.pointerId)) return;
+    ptrs.delete(ev.pointerId);
+    if (ptrs.size < 2) pinch = null;
+    if (ptrs.size === 0) ignoreUntilUp = false;
+    const d = g; g = null;
+    if (!d || ignoreUntilUp && ptrs.size) return;
+
+    if (st.tool === 'area' && d.kind !== 'tap' && d.kind !== 'pan') {
+      if (cancelled) { st.roi = d.roi0; render(); return; }
+      if (d.kind === 'draw') {
+        const r = st.roi;
+        // kotak terlalu kecil (atau hanya ketukan) tidak mengganti kotak lama
+        st.roi = (d.moved && r && r.w > st.w / 12 && r.h > st.w / 12) ? clampRoi(r) : d.roi0;
+      }
+      areaChanged(d.roi0);
+      return;
     }
-    if (d.moved) return;
+    if (cancelled || d.moved) return;
     const p = toCanvas(ev);
     if (st.tool === 'add') addCircle(p);
     else if (st.tool === 'del') delCircle(p);
-    else if (st.mode === 'cap' && st.colorMode === 'samples') pickColor(p);
-  });
+    else if (st.colorMode === 'samples' && !st.tool) pickColor(p);
+  }
+  el.cv.addEventListener('pointerup', (ev) => endPointer(ev, false));
+  el.cv.addEventListener('pointercancel', (ev) => endPointer(ev, true));
+  el.cv.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+  const sameRoi = (a, b) => (!a && !b) || (a && b && a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h);
+  function areaChanged(before) {
+    refreshUI(); render();
+    if (sameRoi(before, st.roi)) return;
+    if (st.counted) run();                        // hasil lama tidak berlaku lagi untuk area baru
+  }
+
+  el.btnClearArea.addEventListener('click', () => { const b = st.roi; st.roi = null; areaChanged(b); });
 
   function addCircle(p) {
     const r = st.radius || (el.autoSize.checked ? 0.02 * st.w : (+el.size.value / 100) * st.w);
     st.added.push({ x: p.x, y: p.y, r });
-    st.counted = true; updateTally(); render();
+    st.undo.push({ t: 'add' });
+    st.counted = true; updateTally(); refreshUI(); render();
   }
 
   function delCircle(p) {
+    const tol = cssToCanvas(18);               // jari lebih besar dari lingkaran kecil
     let best = null, bd = Infinity;
     st.auto.forEach((c, i) => {
       if (st.removed.has(i)) return;
       const d = Math.hypot(c.x - p.x, c.y - p.y);
-      if (d < c.r * 1.1 && d < bd) { bd = d; best = { auto: i }; }
+      if (d < Math.max(c.r * 1.1, tol) && d < bd) { bd = d; best = { auto: i }; }
     });
     st.added.forEach((c, i) => {
       const d = Math.hypot(c.x - p.x, c.y - p.y);
-      if (d < c.r * 1.1 && d < bd) { bd = d; best = { added: i }; }
+      if (d < Math.max(c.r * 1.1, tol) && d < bd) { bd = d; best = { added: i }; }
     });
     if (!best) return;
-    if (best.auto != null) st.removed.add(best.auto); else st.added.splice(best.added, 1);
-    updateTally(); render();
+    if (best.auto != null) { st.removed.add(best.auto); st.undo.push({ t: 'delAuto', i: best.auto }); }
+    else { const c = st.added.splice(best.added, 1)[0]; st.undo.push({ t: 'delAdded', c, i: best.added }); }
+    updateTally(); refreshUI(); render();
   }
+
+  el.btnUndo.addEventListener('click', () => {
+    const u = st.undo.pop(); if (!u) return;
+    if (u.t === 'add') st.added.pop();
+    else if (u.t === 'delAuto') st.removed.delete(u.i);
+    else if (u.t === 'delAdded') st.added.splice(u.i, 0, u.c);
+    updateTally(); refreshUI(); render();
+  });
 
   function pickColor(p) {
     if (st.samples.length >= 4) { showMsg('Maksimal 4 warna. Ketuk warna di atas foto untuk menghapusnya.'); return; }
@@ -277,9 +434,15 @@
     el.sizeOut.textContent = (+el.size.value).toFixed(1) + '% lebar foto';
     el.sensOut.textContent = el.sens.value + '%';
     el.tools.forEach((b) => b.setAttribute('aria-pressed', String(st.tool === b.dataset.tool)));
-    el.cv.className = st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' ? 'delmode'
-      : (st.mode === 'cap' && st.colorMode === 'samples') ? 'pick' : '';
-    el.hint.textContent = st.tool ? HINTS[st.tool] : (st.mode === 'cap' && st.colorMode === 'samples') ? HINTS.pick : '';
+    const pick = st.colorMode === 'samples' && !st.tool;
+    el.cv.className = [
+      st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' ? 'delmode' : pick ? 'pick' : st.z.s > 1 ? 'pan' : '',
+      (st.tool === 'area' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
+    ].join(' ').trim();
+    el.hint.textContent = st.tool === 'area' ? (st.roi ? HINTS.areaEdit : HINTS.area)
+      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : st.work ? HINTS.idle : '';
+    el.btnUndo.hidden = !st.undo.length;
+    el.btnClearArea.hidden = !st.roi;
     renderChips();
   }
 
@@ -287,7 +450,7 @@
     st.colorMode = r.value; st.maskCanvas = null; refreshUI(); render();
   }));
   el.tools.forEach((b) => b.addEventListener('click', () => {
-    st.tool = st.tool === b.dataset.tool ? null : b.dataset.tool; refreshUI();
+    st.tool = st.tool === b.dataset.tool ? null : b.dataset.tool; refreshUI(); render();
   }));
   el.btnMask.addEventListener('click', () => {
     st.showMask = !st.showMask; el.btnMask.setAttribute('aria-pressed', String(st.showMask)); render();
@@ -297,7 +460,7 @@
   el.sens.addEventListener('input', refreshUI);
   el.res.addEventListener('change', () => {
     if (!st.src) return;
-    st.roi = null; st.samples = []; resetResults(false); buildWork(); refreshUI(); render();
+    st.roi = null; st.samples = []; resetResults(false); buildWork(); setZoom(1, 0, 0);
     showMsg('Foto dimuat ulang dengan ketelitian baru. Area dan warna yang dipilih direset.');
   });
   el.btnRun.addEventListener('click', run);
@@ -364,7 +527,14 @@
     c.toBlob((b) => download(b, 'hitung-pipa-' + total() + '-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '') + '.png'), 'image/png');
   });
 
-  function download(blob, name) {
+  async function download(blob, name) {
+    const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (ios && navigator.canShare) {
+      const f = new File([blob], name, { type: blob.type });
+      if (navigator.canShare({ files: [f] })) {
+        try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+      }
+    }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
@@ -377,5 +547,5 @@
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.__hitungPipa = { st, run, total }; // untuk pengujian
+  window.__hitungPipa = { st, run, total, setZoom }; // untuk pengujian
 })();
