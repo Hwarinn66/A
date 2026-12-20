@@ -2,9 +2,11 @@
  *
  * Alur:
  *   foto -> abu-abu -> blur -> tepi (Sobel) -> pemungutan suara lingkaran (Hough gradien)
- *   -> cocokkan jari-jari tiap pusat -> (mode berpelindung) saring dengan mask warna
+ *   -> cocokkan jari-jari tiap pusat -> saring dengan mask warna
+ *   -> buang lingkaran berwarna lain atau yang menyendiri -> isi celah pipa yang masuk ke dalam
  *
- * PipaDetector.detect(imageData, opsi) mengembalikan { circles: [{x, y, r}], radius } atau { error }.
+ * PipaDetector.detect(imageData, opsi) mengembalikan { circles: [{x, y, r, fill}], radius } atau { error }.
+ * fill = true untuk pipa yang ditemukan dari celah (masuk ke dalam).
  */
 (function (global) {
   'use strict';
@@ -134,7 +136,7 @@
     const x1 = Math.min(w - 1, roi.x + roi.w), y1 = Math.min(h - 1, roi.y + roi.h);
     let mx = 0;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const m = mag[y * w + x]; if (m > mx) mx = m; }
-    const E = { n: 0, x: null, y: null, dx: null, dy: null, w, h, G: 16 };
+    const E = { n: 0, x: null, y: null, dx: null, dy: null, w, h, G: 16, B: { x0: x0, y0: y0, x1: x1 - 1, y1: y1 - 1 } };
     if (mx === 0) { E.x = E.y = new Float32Array(0); E.dx = E.dy = E.x; E.cellStart = new Int32Array(1); E.cellList = new Int32Array(0); E.gw = 1; E.gh = 1; return E; }
 
     const BINS = 512, hist = new Uint32Array(BINS);
@@ -207,7 +209,20 @@
     }
     if (best <= 0) return null;
     const r = (hist[bi - 1] * (bi - 1) + hist[bi] * bi + hist[bi + 1] * (bi + 1)) / best + rmin - 1;
-    return { r, support: best / (TAU * r) };
+    const f = visibleFrac(cx, cy, r, E.B);
+    if (f < 0.45) return null;                  // kurang dari separuh pipa yang masuk foto
+    return { r, support: best / (TAU * r * f), vis: f };
+  }
+
+  /* Porsi keliling lingkaran yang berada di dalam foto (atau area yang dibatasi).
+     Pipa yang terpotong tepi foto dinilai dari bagian yang terlihat saja. */
+  function visibleFrac(cx, cy, r, B) {
+    let k = 0;
+    for (let i = 0; i < 48; i++) {
+      const a = i * TAU / 48, x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+      if (x >= B.x0 && x <= B.x1 && y >= B.y0 && y <= B.y1) k++;
+    }
+    return k / 48;
   }
 
   function houghPass(E, w, h, rmin, rmax, o) {
@@ -285,6 +300,121 @@
     return rs[rs.length >> 1];
   }
 
+  /* ---------- pasca-proses: buang yang salah, isi celah ---------- */
+
+  /* Porsi piksel berwarna pelindung di dalam lingkaran, dan rona rata-ratanya. */
+  function statDisk(mask, H, w, h, cx, cy, rr) {
+    const r2 = rr * rr;
+    const xa = Math.max(0, Math.floor(cx - rr)), xb = Math.min(w - 1, Math.ceil(cx + rr));
+    const ya = Math.max(0, Math.floor(cy - rr)), yb = Math.min(h - 1, Math.ceil(cy + rr));
+    let tot = 0, hit = 0, sx = 0, sy = 0;
+    for (let y = ya; y <= yb; y++) {
+      for (let x = xa; x <= xb; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > r2) continue;
+        tot++;
+        const i = y * w + x;
+        if (mask[i]) { hit++; const a = H[i] * Math.PI / 180; sx += Math.cos(a); sy += Math.sin(a); }
+      }
+    }
+    let hue = Math.atan2(sy, sx) * 180 / Math.PI; if (hue < 0) hue += 360;
+    return { cover: tot ? hit / tot : 0, hue: hit ? hue : -1 };
+  }
+
+  function meanHue(cs) {
+    let sx = 0, sy = 0, k = 0;
+    for (const c of cs) if (c.hue >= 0) { const a = c.hue * Math.PI / 180; sx += Math.cos(a); sy += Math.sin(a); k++; }
+    if (!k) return -1;
+    const hh = Math.atan2(sy, sx) * 180 / Math.PI;
+    return hh < 0 ? hh + 360 : hh;
+  }
+
+  function hueDist(a, b) { let d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; }
+
+  /* Jarak antarpusat pipa yang bersebelahan (median jarak ke tetangga terdekat). */
+  function spacing(cs, r0) {
+    const nn = cs.map((a, i) => {
+      let m = Infinity;
+      for (let j = 0; j < cs.length; j++) if (j !== i) m = Math.min(m, Math.hypot(cs[j].x - a.x, cs[j].y - a.y));
+      return m;
+    }).filter(v => v < r0 * 4).sort((a, b) => a - b);
+    return nn.length ? nn[nn.length >> 1] : r0 * 2.05;
+  }
+
+  /* Warna yang hanya dimiliki segelintir lingkaran (mis. palang kuning) dibuang.
+     Tumpukan dengan beberapa warna pelindung tetap aman selama tiap warna cukup banyak. */
+  function dropHueOutliers(cs) {
+    const min = Math.max(3, Math.ceil(cs.length * 0.06));
+    return cs.filter(a => {
+      if (a.hue < 0) return true;
+      let k = 0;
+      for (const b of cs) if (b.hue >= 0 && hueDist(a.hue, b.hue) <= 18) k++;
+      return k >= min;
+    });
+  }
+
+  /* Pipa dalam tumpukan selalu bersentuhan dengan pipa lain; lingkaran yang menyendiri dibuang. */
+  function dropLoners(cs, d) {
+    const lim = d * 1.45;
+    return cs.filter(a => {
+      let k = 0;
+      for (const b of cs) if (b !== a && Math.hypot(b.x - a.x, b.y - a.y) < lim && ++k >= 2) return true;
+      return false;
+    });
+  }
+
+  /* Pipa yang masuk ke dalam tidak punya tepi yang jelas, jadi dicari dari letaknya:
+     - celah seukuran satu pipa di antara dua pipa yang berjarak dua kali jarak normal, atau
+     - titik ketiga dari segitiga dua pipa yang bersentuhan (pipa yang menopang atau ditopang).
+     Titik itu dihitung sebagai pipa bila kosong, dikelilingi paling sedikit tiga pipa,
+     dan warnanya sama dengan pelindung pipa di sekitarnya. */
+  function fillGaps(cs, d, r0, E, rmin, rmax, diskStat) {
+    const pts = [];
+    for (let i = 0; i < cs.length; i++) {
+      for (let j = i + 1; j < cs.length; j++) {
+        const a = cs[i], b = cs[j], dist = Math.hypot(a.x - b.x, a.y - b.y);
+        if (dist >= d * 1.6 && dist <= d * 2.45) {          // celah di antara dua pipa
+          pts.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
+        } else if (dist >= d * 0.85 && dist <= d * 1.2) {   // pipa ketiga yang menopang/ditopang dua pipa
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, k = d * 0.866 / dist;
+          const px = -(b.y - a.y) * k, py = (b.x - a.x) * k;
+          pts.push({ x: mx + px, y: my + py }, { x: mx - px, y: my - py });
+        }
+      }
+    }
+    const free = (x, y, lim) => cs.every(c => Math.hypot(c.x - x, c.y - y) >= lim);
+    const groups = [];
+    for (const p of pts) {
+      if (!free(p.x, p.y, d * 0.7)) continue;
+      const g = groups.find(q => Math.hypot(q.x - p.x, q.y - p.y) < d * 0.45);
+      if (g) { g.sx += p.x; g.sy += p.y; g.k++; g.x = g.sx / g.k; g.y = g.sy / g.k; }
+      else groups.push({ x: p.x, y: p.y, sx: p.x, sy: p.y, k: 1 });
+    }
+    const out = [];
+    for (const g of groups) {
+      const near = cs.filter(c => Math.hypot(c.x - g.x, c.y - g.y) < d * 1.3);
+      if (near.length < 3) continue;
+      // cari pusat terbaik di sekitar titik tengah
+      let best = { x: g.x, y: g.y, r: r0, s: 0 };
+      const R = Math.round(d * 0.2);
+      for (let dy = -R; dy <= R; dy += 2) {
+        for (let dx = -R; dx <= R; dx += 2) {
+          const fit = fitRadius(E, Math.round(g.x + dx), Math.round(g.y + dy), rmin, rmax);
+          if (fit && fit.support > best.s) best = { x: Math.round(g.x + dx), y: Math.round(g.y + dy), r: fit.r, s: fit.support };
+        }
+      }
+      if (best.s < 0.12) best = { x: Math.round(g.x), y: Math.round(g.y), r: r0, s: 0 };
+      if (visibleFrac(best.x, best.y, best.r, E.B) < 0.5) continue;
+      if (!free(best.x, best.y, d * 0.7) || !out.every(c => Math.hypot(c.x - best.x, c.y - best.y) >= d * 0.7)) continue;
+      const st = diskStat(best.x, best.y, r0 * 0.6);
+      if (st.cover < 0.75 || st.hue < 0) continue;
+      const ref = meanHue(near);
+      if (ref >= 0 && hueDist(ref, st.hue) > 15) continue;
+      out.push({ x: best.x, y: best.y, r: best.r, hue: st.hue, fill: true });
+    }
+    return out;
+  }
+
   /**
    * opt.colorMode   'auto' (semua warna jenuh) | 'samples' (warna dari ketukan)
    * opt.samples     [{h, s, v}]
@@ -333,7 +463,32 @@
       filter
     });
 
-    return { circles: circles.map(c => ({ x: c.x, y: c.y, r: c.r })), radius: r0, mask };
+    const hsv = toHSV(data, n);
+    const diskStat = (cx, cy, rr) => statDisk(mask, hsv.H, w, h, cx, cy, rr);
+    circles.forEach(c => { c.hue = diskStat(c.x, c.y, c.r * 0.8).hue; });
+
+    if (circles.length >= 8) {
+      circles = dropHueOutliers(circles);
+      let d = spacing(circles, r0);
+      circles = dropLoners(circles, d);
+      if (opt.fill !== false) {
+        for (let pass = 0; pass < 2; pass++) {
+          d = spacing(circles, r0);
+          const add = fillGaps(circles, d, r0, E, rmin, rmax, diskStat);
+          if (!add.length) break;
+          circles = circles.concat(add);
+        }
+      }
+    }
+
+    // dengan area dibatasi: hanya pipa yang pusatnya di dalam area
+    const B = E.B;
+    circles = circles.filter(c => c.x >= B.x0 && c.x <= B.x1 && c.y >= B.y0 && c.y <= B.y1);
+
+    return {
+      circles: circles.map(c => ({ x: c.x, y: c.y, r: c.r, fill: !!c.fill })),
+      radius: r0, mask
+    };
   }
 
   global.PipaDetector = { detect, colorMask, sampleColor, rgbToHsv };

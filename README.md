@@ -31,7 +31,8 @@ Ubah angka `VERSI` di `sw.js` (misalnya `hitung-pipa-v2`) setiap kali ada berkas
 2. Situs ini khusus pipa **berpelindung** (ujung pipa bertutup warna).
 3. Biarkan warna **Otomatis**. Kalau latar punya benda berwarna lain (rumput, palang kuning), pakai **Batasi area** atau pilih **Pilih dari foto** lalu ketuk satu pelindung.
 4. Ketuk **Hitung pipa**.
-5. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa**, lalu **Simpan hasil** atau **Unduh gambar**.
+5. Periksa lingkaran di foto. Garis penuh berarti pipa terdeteksi dari tepinya. Garis putus-putus berarti pipa yang masuk ke dalam, ditemukan dari celah di antara pipa lain. Pipa yang terpotong tepi foto tetap dihitung bila kira-kira separuhnya masuk foto.
+6. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa**, lalu **Simpan hasil** atau **Unduh gambar**.
 
 ## Yang belum ada
 

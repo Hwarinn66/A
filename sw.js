@@ -1,7 +1,7 @@
 /* sw.js: simpan berkas situs di HP supaya bisa dibuka tanpa sinyal.
    Strategi: tampilkan versi tersimpan dulu, lalu perbarui di latar belakang.
    Naikkan VERSI setiap kali berkas situs diubah. */
-const VERSI = 'hitung-pipa-v3';
+const VERSI = 'hitung-pipa-v4';
 const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

@@ -102,8 +102,10 @@
     ctx.strokeStyle = '#2BE37A';
     st.auto.forEach((c, i) => {
       if (st.removed.has(i)) return;
+      ctx.setLineDash(c.fill ? [lw * 2.5, lw * 1.5] : []);   // putus-putus = pipa yang masuk ke dalam
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
     });
+    ctx.setLineDash([]);
     ctx.strokeStyle = '#3AA0FF';
     st.added.forEach((c) => {
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
@@ -177,7 +179,8 @@
   function updateTally() {
     el.count.textContent = String(total());
     if (!st.counted) { el.detail.textContent = 'Belum dihitung'; el.btnRun.textContent = 'Hitung pipa'; return; }
-    const parts = [st.auto.length + ' terdeteksi'];
+    const dalam = st.auto.filter((c, i) => c.fill && !st.removed.has(i)).length;
+    const parts = [st.auto.length + ' terdeteksi' + (dalam ? ' (' + dalam + ' masuk ke dalam)' : '')];
     if (st.added.length) parts.push('+' + st.added.length + ' ditambah');
     if (st.removed.size) parts.push('−' + st.removed.size + ' dihapus');
     el.detail.textContent = parts.join(', ');
