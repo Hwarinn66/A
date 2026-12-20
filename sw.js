@@ -2,7 +2,7 @@
    Strategi: ambil dari jaringan dulu supaya versi terbaru langsung tampil;
    kalau tidak ada sinyal, pakai salinan tersimpan.
    Naikkan VERSI setiap kali berkas situs diubah. */
-const VERSI = 'hitung-pipa-v5';
+const VERSI = 'hitung-pipa-v6';
 const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

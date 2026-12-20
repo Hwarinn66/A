@@ -1,7 +1,8 @@
 /* detector.js: mendeteksi ujung pipa pada foto. Murni JavaScript, tanpa library.
  *
  * Alur:
- *   foto -> abu-abu -> blur -> tepi (Sobel) -> pemungutan suara lingkaran (Hough gradien)
+ *   foto -> regangkan kontras -> abu-abu -> blur -> tepi (Sobel, juga versi yang dikoreksi cahaya)
+ *   -> pemungutan suara lingkaran (Hough gradien)
  *   -> cocokkan jari-jari tiap pusat -> saring dengan mask warna
  *   -> buang lingkaran berwarna lain atau yang menyendiri -> isi celah pipa yang masuk ke dalam
  *
@@ -46,10 +47,38 @@
     return { H, S, V };
   }
 
-  /* Mask warna: 1 = piksel yang mirip warna pelindung. */
-  function maskAuto(hsv, n, sMin, vMin) {
+  /* Ambang Otsu: nilai yang paling memisahkan dua kelompok dalam histogram. */
+  function otsu(hist) {
+    let tot = 0, sum = 0;
+    for (let i = 0; i < hist.length; i++) { tot += hist[i]; sum += i * hist[i]; }
+    let wB = 0, sB = 0, best = -1, thr = 0;
+    for (let i = 0; i < hist.length; i++) {
+      wB += hist[i]; if (!wB) continue;
+      const wF = tot - wB; if (!wF) break;
+      sB += i * hist[i];
+      const mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF);
+      if (v > best) { best = v; thr = i; }
+    }
+    return (thr + 0.5) / hist.length;
+  }
+  function percentile(arr, n, q) {
+    const h = new Uint32Array(256);
+    for (let i = 0; i < n; i++) h[Math.min(255, (arr[i] * 255) | 0)]++;
+    let c = 0; const lim = q * n;
+    for (let b = 0; b < 256; b++) { c += h[b]; if (c >= lim) return b / 255; }
+    return 1;
+  }
+
+  /* Mask warna otomatis yang menyesuaikan foto: batas kecerahan relatif terhadap bagian
+     paling terang, batas saturasi dari Otsu (pelindung berwarna vs. baja, langit, beton).
+     Dengan begitu foto mendung, berkabut, atau dari kamera yang warnanya pucat tetap terbaca. */
+  function maskAuto(hsv, n) {
+    const vlo = Math.max(0.035, 0.12 * percentile(hsv.V, n, 0.95));
+    const hs = new Float64Array(128);
+    for (let i = 0; i < n; i++) if (hsv.V[i] >= vlo) hs[Math.min(127, (hsv.S[i] * 128) | 0)]++;
+    const sThr = Math.min(0.40, Math.max(0.06, 0.75 * otsu(hs)));
     const m = new Uint8Array(n);
-    for (let i = 0; i < n; i++) m[i] = hsv.S[i] >= sMin && hsv.V[i] >= vMin ? 1 : 0;
+    for (let i = 0; i < n; i++) m[i] = hsv.S[i] >= sThr && hsv.V[i] >= vlo ? 1 : 0;
     return m;
   }
 
@@ -79,6 +108,50 @@
     const med = a => { a.sort((u, v) => u - v); return a[a.length >> 1]; };
     const c = rgbToHsv(med(rs), med(gs), med(bs));
     return { h: c.h, s: c.s, v: c.v, rgb: [med(rs), med(gs), med(bs)] };
+  }
+
+  /* ---------- koreksi cahaya ---------- */
+
+  /* Regangkan kontras: titik tergelap jadi hitam, titik terterang jadi putih (sama untuk ketiga kanal,
+     jadi warnanya tidak bergeser). Menghapus lapisan kabut/mendung dan mengembalikan saturasi. */
+  function stretch(data, n) {
+    const lo = new Uint32Array(256), hi = new Uint32Array(256);
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      const r = data[p], g = data[p + 1], b = data[p + 2];
+      lo[Math.min(r, g, b)]++; hi[Math.max(r, g, b)]++;
+    }
+    let c = 0, black = 0, white = 255;
+    for (let i = 0; i < 256; i++) { c += lo[i]; if (c >= n * 0.005) { black = i; break; } }
+    c = 0;
+    for (let i = 255; i >= 0; i--) { c += hi[i]; if (c >= n * 0.005) { white = i; break; } }
+    if (white - black < 40) black = Math.max(0, white - 40);
+    if (black < 3 && white > 250) return data;
+    const k = 255 / (white - black), out = new Uint8ClampedArray(data.length);
+    for (let p = 0; p < data.length; p += 4) {
+      out[p] = (data[p] - black) * k; out[p + 1] = (data[p + 1] - black) * k; out[p + 2] = (data[p + 2] - black) * k; out[p + 3] = 255;
+    }
+    return out;
+  }
+
+  /* Bagian foto yang kena bayangan punya tepi yang lebih lemah. Kekuatan tepi dibagi dengan
+     kecerahan rata-rata di sekitarnya, supaya tepi di bagian gelap dan terang dinilai setara. */
+  function normalizeIllum(mag, gray, w, h) {
+    const f = 8, sw = Math.ceil(w / f), sh = Math.ceil(h / f), small = new Float32Array(sw * sh), cnt = new Float32Array(sw * sh);
+    let tot = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const v = gray[y * w + x], j = ((y / f) | 0) * sw + ((x / f) | 0); small[j] += v; cnt[j]++; tot += v;
+    }
+    for (let j = 0; j < small.length; j++) small[j] /= cnt[j];
+    const L = gaussBlur(small, sw, sh, Math.max(2, w / f / 40));
+    const c = 0.25 * tot / (w * h);
+    for (let y = 0; y < h; y++) {
+      const fy = Math.min(sh - 1.001, Math.max(0, y / f - 0.5)), y0 = fy | 0, ty = fy - y0;
+      for (let x = 0; x < w; x++) {
+        const fx = Math.min(sw - 1.001, Math.max(0, x / f - 0.5)), x0 = fx | 0, tx = fx - x0, j = y0 * sw + x0;
+        const l = (L[j] * (1 - tx) + L[j + 1] * tx) * (1 - ty) + (L[j + sw] * (1 - tx) + L[j + sw + 1] * tx) * ty;
+        mag[y * w + x] /= (l + c);
+      }
+    }
   }
 
   /* ---------- tepi ---------- */
@@ -131,20 +204,25 @@
   }
 
   /* Daftar piksel tepi (frac = porsi piksel terkuat yang dipakai) + indeks grid untuk pencarian cepat. */
-  function buildEdges(gx, gy, mag, w, h, frac, roi) {
-    const x0 = Math.max(1, roi.x), y0 = Math.max(1, roi.y);
-    const x1 = Math.min(w - 1, roi.x + roi.w), y1 = Math.min(h - 1, roi.y + roi.h);
+  /* Ambang tepi: ambil porsi `frac` piksel terkuat di area hitung. */
+  function edgeThreshold(mag, w, x0, y0, x1, y1, frac) {
     let mx = 0;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const m = mag[y * w + x]; if (m > mx) mx = m; }
-    const E = { n: 0, x: null, y: null, dx: null, dy: null, w, h, G: 16, B: { x0: x0, y0: y0, x1: x1 - 1, y1: y1 - 1 } };
-    if (mx === 0) { E.x = E.y = new Float32Array(0); E.dx = E.dy = E.x; E.cellStart = new Int32Array(1); E.cellList = new Int32Array(0); E.gw = 1; E.gh = 1; return E; }
-
+    if (mx === 0) return 0;
     const BINS = 512, hist = new Uint32Array(BINS);
     let total = 0;
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { hist[Math.min(BINS - 1, (mag[y * w + x] / mx * BINS) | 0)]++; total++; }
     let cum = 0, tb = BINS - 1;
     for (let b = BINS - 1; b >= 0; b--) { cum += hist[b]; if (cum >= frac * total) { tb = b; break; } }
-    const thr = Math.max(tb / BINS * mx, mx * 0.06);
+    return Math.max(tb / BINS * mx, mx * 0.06);
+  }
+
+  function buildEdges(gx, gy, mag, w, h, frac, roi) {
+    const x0 = Math.max(1, roi.x), y0 = Math.max(1, roi.y);
+    const x1 = Math.min(w - 1, roi.x + roi.w), y1 = Math.min(h - 1, roi.y + roi.h);
+    const E = { n: 0, x: null, y: null, dx: null, dy: null, w, h, G: 16, B: { x0: x0, y0: y0, x1: x1 - 1, y1: y1 - 1 } };
+    const thr = edgeThreshold(mag, w, x0, y0, x1, y1, frac);
+    if (!thr) { E.x = E.y = new Float32Array(0); E.dx = E.dy = E.x; E.cellStart = new Int32Array(1); E.cellList = new Int32Array(0); E.gw = 1; E.gh = 1; return E; }
 
     // penipisan tepi: piksel harus lebih kuat dari kedua tetangganya searah gradien
     const keep = new Uint8Array(w * h);
@@ -153,7 +231,7 @@
       for (let x = x0; x < x1; x++) {
         const i = y * w + x, m = mag[i];
         if (m < thr) continue;
-        const nx = Math.round(gx[i] / m), ny = Math.round(gy[i] / m);
+        const gm = Math.hypot(gx[i], gy[i]), nx = Math.round(gx[i] / gm), ny = Math.round(gy[i] / gm);
         if (m >= mag[i + ny * w + nx] && m >= mag[i - ny * w - nx]) { keep[i] = 1; n++; }
       }
     }
@@ -163,7 +241,7 @@
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
         const i = y * w + x, m = mag[i];
-        if (keep[i]) { E.x[k] = x; E.y[k] = y; E.dx[k] = gx[i] / m; E.dy[k] = gy[i] / m; k++; }
+        if (keep[i]) { const gm = Math.hypot(gx[i], gy[i]); E.x[k] = x; E.y[k] = y; E.dx[k] = gx[i] / gm; E.dy[k] = gy[i] / gm; k++; }
       }
     }
     // grid
@@ -282,22 +360,29 @@
     const hsv = toHSV(data, n);
     return (opt.colorMode === 'samples' && opt.samples && opt.samples.length)
       ? maskSamples(hsv, n, opt.samples, opt.hueTol || 20)
-      : maskAuto(hsv, n, opt.satMin || 0.30, opt.valMin || 0.15);
+      : maskAuto(hsv, n);
   }
 
   function colorMask(imageData, opt) {
-    return buildMask(imageData.data, imageData.width * imageData.height, opt || {});
+    const n = imageData.width * imageData.height;
+    return buildMask(stretch(imageData.data, n), n, opt || {});
   }
 
 
+  /* Jari-jari pipa: cari lingkaran di rentang ukuran yang lebar, lalu ambil median berbobot.
+     Bobot = kekuatan tepi x jari-jari, supaya lengkung kecil (tulisan, bibir dalam pipa)
+     tidak mengalahkan lingkaran pipa yang sebenarnya. */
   function estimateRadius(E, w, h, filter) {
-    const rmin = Math.max(4, Math.round(0.008 * w)), rmax = Math.round(0.05 * w);
+    const rmin = Math.max(4, Math.round(0.008 * w)), rmax = Math.round(0.075 * w);
     const found = houghPass(E, w, h, rmin, rmax, {
       voteMin: 0.2 * TAU * rmin, minSupport: 0.42, minDist: rmin * 1.6, filter, maxOut: 600
     });
-    if (found.length < 8) return null;
-    const rs = found.map(c => c.r).sort((a, b) => a - b);
-    return rs[rs.length >> 1];
+    if (found.length < 6) return null;
+    const a = found.map(c => ({ r: c.r, wt: c.support * c.r })).sort((p, q) => p.r - q.r);
+    const tot = a.reduce((s, c) => s + c.wt, 0);
+    let acc = 0;
+    for (const c of a) { acc += c.wt; if (acc >= tot / 2) return c.r; }
+    return a[a.length >> 1].r;
   }
 
   /* ---------- pasca-proses: buang yang salah, isi celah ---------- */
@@ -350,6 +435,19 @@
       let k = 0;
       for (const b of cs) if (b.hue >= 0 && hueDist(a.hue, b.hue) <= 18) k++;
       return k >= min;
+    });
+  }
+
+  /* Lingkaran yang warnanya berbeda dari pipa di sebelahnya DAN tidak penuh berwarna
+     (mis. tiang kuning atau batang pipa di pinggir tumpukan) dibuang.
+     Pelindung warna lain di tumpukan campuran tetap aman karena warnanya penuh. */
+  function dropOddEdge(cs, r0) {
+    const lim = r0 * 2.9;
+    return cs.filter(a => {
+      if (a.hue < 0 || a.cover >= 0.8) return true;
+      const nb = cs.filter(b => b !== a && b.hue >= 0 && Math.hypot(b.x - a.x, b.y - a.y) < lim);
+      if (nb.length < 2) return true;
+      return hueDist(meanHue(nb), a.hue) <= 12;
     });
   }
 
@@ -424,15 +522,29 @@
    */
   function detect(imageData, opt) {
     opt = opt || {};
-    const w = imageData.width, h = imageData.height, n = w * h, data = imageData.data;
+    const w = imageData.width, h = imageData.height, n = w * h;
+    let data = imageData.data;
     const roi = opt.roi ? {
       x: Math.max(0, Math.round(opt.roi.x)), y: Math.max(0, Math.round(opt.roi.y)),
       w: Math.min(w, Math.round(opt.roi.w)), h: Math.min(h, Math.round(opt.roi.h))
     } : { x: 0, y: 0, w, h };
 
-    const blurred = gaussBlur(toGray(data, n), w, h, 1.4);
+    data = stretch(data, n);
+    const gray = toGray(data, n);
+    const blurred = gaussBlur(gray, w, h, 1.4);
     const { gx, gy, mag } = sobel(blurred, w, h);
-    const E = buildEdges(gx, gy, mag, w, h, opt.edgeFrac || 0.10, roi);
+    const frac = opt.edgeFrac || 0.10;
+    if (opt.illum !== false) {
+      // gabungkan dua peta tepi: apa adanya, dan yang sudah dikoreksi cahaya (untuk bagian berbayang).
+      // Masing-masing dibagi ambangnya sendiri, lalu diambil yang lebih kuat.
+      const x0 = Math.max(1, roi.x), y0 = Math.max(1, roi.y), x1 = Math.min(w - 1, roi.x + roi.w), y1 = Math.min(h - 1, roi.y + roi.h);
+      const t1 = edgeThreshold(mag, w, x0, y0, x1, y1, frac) || 1;
+      const magN = Float32Array.from(mag);
+      normalizeIllum(magN, gray, w, h);
+      const t2 = edgeThreshold(magN, w, x0, y0, x1, y1, frac) || 1;
+      for (let i = 0; i < n; i++) mag[i] = Math.max(mag[i] / t1, magN[i] / t2);
+    }
+    const E = buildEdges(gx, gy, mag, w, h, opt.illum !== false ? 0.14 : frac, roi);   // gabungan dua peta: ambil porsi sedikit lebih besar
 
     const mask = buildMask(data, n, opt);
     const filter = function (cx, cy, r) {
@@ -465,14 +577,15 @@
 
     const hsv = toHSV(data, n);
     const diskStat = (cx, cy, rr) => statDisk(mask, hsv.H, w, h, cx, cy, rr);
-    circles.forEach(c => { c.hue = diskStat(c.x, c.y, c.r * 0.8).hue; });
+    circles.forEach(c => { const s0 = diskStat(c.x, c.y, c.r * 0.8); c.hue = s0.hue; c.cover = s0.cover; });
 
     if (circles.length >= 8) {
       circles = dropHueOutliers(circles);
+      circles = dropOddEdge(circles, r0);
       let d = spacing(circles, r0);
       circles = dropLoners(circles, d);
       if (opt.fill !== false) {
-        for (let pass = 0; pass < 2; pass++) {
+        for (let pass = 0; pass < 6; pass++) {
           d = spacing(circles, r0);
           const add = fillGaps(circles, d, r0, E, rmin, rmax, diskStat);
           if (!add.length) break;
