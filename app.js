@@ -25,8 +25,8 @@
     try {
       const v = JSON.parse(localStorage.getItem(COLOR_KEY)) || {};
       const ids = (v.presets || []).filter((k) => PipaDetector.PRESETS[k]);
-      return { mode: ['preset', 'auto', 'samples'].indexOf(v.mode) >= 0 ? v.mode : 'preset', presets: ids };
-    } catch (e) { return { mode: 'preset', presets: [] }; }
+      return { mode: ['preset', 'auto'].indexOf(v.mode) >= 0 ? v.mode : 'auto', presets: ids };
+    } catch (e) { return { mode: 'auto', presets: [] }; }
   }
   function saveColor() {
     try { localStorage.setItem(COLOR_KEY, JSON.stringify({ mode: st.colorMode === 'samples' ? 'preset' : st.colorMode, presets: st.presets })); } catch (e) { /* abaikan */ }
@@ -748,6 +748,15 @@
     return lines;
   }
 
+  // cara menghitung ikut tertulis di gambar, supaya hasil bisa ditelusuri
+  function modeLabel() {
+    if (st.kind === 'bare') return 'Polos (model ML)';
+    const nm = (k) => PipaDetector.PRESETS[k].nama.replace('\u200B', '');
+    if (st.colorMode === 'preset') return 'Berpelindung, warna ' + st.presets.map(nm).join(' + ');
+    if (st.colorMode === 'samples') return 'Berpelindung, warna dari foto';
+    return 'Berpelindung, warna Otomatis';
+  }
+
   /* Gambar yang disimpan: foto dengan lingkaran, lalu pita di bawahnya berisi
      jumlah pipa, catatan, dan waktu. Pita di bawah foto supaya tidak menutupi pipa. */
   el.btnPng.addEventListener('click', () => {
@@ -786,7 +795,7 @@
     }
     y += Math.round(pad * 0.5);
     x.font = '400 ' + fsD + 'px ' + FONT; x.fillStyle = '#A9AEB3';
-    x.fillText(new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }), pad, y);
+    x.fillText(new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) + '  ·  ' + modeLabel(), pad, y);
 
     const slug = note ? '-' + note.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : '';
     c.toBlob((bl) => download(bl, 'hitung-pipa-' + total() + slug + '-' + stamp() + '.png'), 'image/png');
