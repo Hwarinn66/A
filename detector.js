@@ -72,6 +72,32 @@
   /* Mask warna otomatis yang menyesuaikan foto: batas kecerahan relatif terhadap bagian
      paling terang, batas saturasi dari Otsu (pelindung berwarna vs. baja, langit, beton).
      Dengan begitu foto mendung, berkabut, atau dari kamera yang warnanya pucat tetap terbaca. */
+  /* Perluas mask ke piksel yang lebih pucat tetapi ronanya sama dan menyambung dengan bagian
+     yang warnanya jelas. Pelindung yang tersinari langit (baris atas tumpukan), berembun,
+     atau di bagian terang foto tampak pucat; tanpa ini hanya pelindung yang jenuh yang terbaca.
+     Setiap piksel baru membawa rona piksel asal pertumbuhannya, jadi warna tidak bisa
+     "merambat" pelan-pelan ke rona lain. */
+  function growMask(mask, H, S, V, w, h, weakS, vlo, hueTol) {
+    const n = w * h, ref = new Float32Array(n), q = new Int32Array(n);
+    let qh = 0, qt = 0;
+    for (let i = 0; i < n; i++) if (mask[i]) { ref[i] = H[i]; q[qt++] = i; }
+    while (qh < qt) {
+      const p = q[qh++], x = p % w, rh = ref[p];
+      for (let k = 0; k < 4; k++) {
+        let j;
+        if (k === 0) { if (x === 0) continue; j = p - 1; }
+        else if (k === 1) { if (x === w - 1) continue; j = p + 1; }
+        else if (k === 2) { if (p < w) continue; j = p - w; }
+        else { j = p + w; if (j >= n) continue; }
+        if (mask[j] || S[j] < weakS || V[j] < vlo) continue;
+        let d = Math.abs(H[j] - rh) % 360; if (d > 180) d = 360 - d;
+        if (d > hueTol) continue;
+        mask[j] = 1; ref[j] = rh; q[qt++] = j;
+      }
+    }
+    return mask;
+  }
+
   function maskAuto(hsv, n) {
     const vlo = Math.max(0.035, 0.12 * percentile(hsv.V, n, 0.95));
     const hs = new Float64Array(128);
@@ -79,6 +105,7 @@
     const sThr = Math.min(0.40, Math.max(0.06, 0.75 * otsu(hs)));
     const m = new Uint8Array(n);
     for (let i = 0; i < n; i++) m[i] = hsv.S[i] >= sThr && hsv.V[i] >= vlo ? 1 : 0;
+    if (hsv.w) growMask(m, hsv.H, hsv.S, hsv.V, hsv.w, n / hsv.w, Math.max(0.1, 0.45 * sThr), Math.max(vlo, 0.12), 12);
     return m;
   }
 
@@ -741,6 +768,7 @@
       return { mask: r.mask, H: r.code, info: r };
     }
     const hsv = toHSV(data, n);
+    hsv.w = w;
     const mask = (opt.colorMode === 'samples' && opt.samples && opt.samples.length)
       ? maskSamples(hsv, n, opt.samples, opt.hueTol || 20)
       : maskAuto(hsv, n);
@@ -815,7 +843,7 @@
      perkiraan jari-jari bisa terkunci ke lubang. Bila di sekitar sebagian besar lingkaran itu
      ada lingkaran sepusat yang lebih besar dengan cincin berwarna dan tengah tidak berwarna,
      jari-jari yang benar adalah yang besar. */
-  function ringRadius(E, mask, w, h, est) {
+  function ringRadius(E, mask, w, h, est, strict) {
     const r0 = est.r;
     const near = est.found.filter(c => Math.abs(c.r - r0) < 0.25 * r0)
       .sort((a, b) => b.support - a.support).slice(0, 80);
@@ -841,6 +869,16 @@
     if (big.length >= Math.max(4, 0.4 * near.length)) { big.sort((a, b) => a - b); cand.push(big[big.length >> 1]); }
     // periksa: tepi luar pada jari-jari besar harus ada di sebagian besar pusat
     for (const R of cand) {
+      if (strict) {
+        // tanpa warna pilihan: pindah ke jari-jari luar hanya bila tepi luarnya cukup kuat untuk
+        // dideteksi. Kalau tidak, lubangnya yang dihitung (satu lubang = satu pipa).
+        let good = 0;
+        for (const c of near) {
+          const f = fitRadius(E, c.x, c.y, Math.round(0.85 * R), Math.round(1.15 * R));
+          if (f && f.support >= 0.4) good++;
+        }
+        if (good < 0.6 * near.length) continue;
+      }
       let ok = 0, okm = 0, rs = [];
       for (const c of near) {
         const f = fitRadius(E, c.x, c.y, Math.round(0.85 * R), Math.round(1.15 * R));
@@ -1072,7 +1110,6 @@
         }
       }
       const c = opt.cover || 0.5, a = t1 ? h1 / t1 : 0, b = t2 ? h2 / t2 : 0;
-      if (!presetMode) return a >= c ? a : 0;          // mode Otomatis/Dari foto: seperti sebelumnya
       return (a >= c || b >= c + 0.1) ? Math.max(a, b) : 0;
     };
 
@@ -1080,7 +1117,7 @@
     if (!r0) {
       const est = estimateRadius(E, w, h, filter);
       if (!est) return { error: 'radius' };
-      r0 = presetMode ? ringRadius(E, mask, w, h, est) : est.r;
+      r0 = ringRadius(E, mask, w, h, est, !presetMode);
     }
     const rmin = Math.max(3, Math.round(r0 * 0.78)), rmax = Math.round(r0 * 1.28);
     const sens = opt.sens == null ? 0.5 : opt.sens;
@@ -1093,7 +1130,7 @@
       filter
     });
 
-    const diskStat = (cx, cy, R, dr) => statDisk(mask, built.H, w, h, cx, cy, R, dr, !!presetMode);
+    const diskStat = (cx, cy, R, dr) => statDisk(mask, built.H, w, h, cx, cy, R, dr, true);
     circles.forEach(c => { const s0 = diskStat(c.x, c.y, c.r, 0.8); c.hue = s0.hue; c.cover = s0.cover; });
 
     if (circles.length >= 8) {
@@ -1108,7 +1145,7 @@
           d = spacing(circles, r0);
           let add = fillGaps(circles, d, r0, E, rmin, rmax, diskStat, !!presetMode && !maskWeak);
           // pipa yang masuk ke dalam selalu minoritas; batasi tambahan supaya tidak meledak
-          const room = presetMode ? Math.max(3, Math.round(base * 0.3)) - filled : Infinity;
+          const room = Math.max(3, Math.round(base * (presetMode ? 0.3 : 0.6))) - filled;
           if (add.length > room) add = add.slice(0, Math.max(0, room));
           if (!add.length) break;
           filled += add.length;

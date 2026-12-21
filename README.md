@@ -38,7 +38,7 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 2. Pilih **Jenis pipa**: **Berpelindung** (ujung pipa bertutup warna) atau **Polos** (tanpa pelindung, memakai model machine learning). Pilihan ini diingat untuk kunjungan berikutnya.
 3. Untuk pipa berpelindung, pilih **Warna pelindung**:
    - **Pilih warna** (bawaan): ketuk warna pelindung yang ada di tumpukan, yaitu **Oranye**, **Kuning**, **Hijau**, **Biru**, **Ungu**, atau **Hitam/coklat**. Boleh lebih dari satu untuk tumpukan campuran. Pilihan ini diingat.
-   - **Otomatis**: semua benda berwarna jenuh dianggap pelindung (cara lama, tidak berubah).
+   - **Otomatis** (bawaan): semua benda berwarna jenuh dianggap pelindung, ditambah bagian pelindung yang lebih pucat (tersinari langit, berembun) asalkan ronanya sama dan menyambung.
    - **Dari foto**: ketuk satu pelindung di foto untuk mengambil warnanya, untuk warna di luar keenam warna tadi.
    - Kalau latar punya benda berwarna sama (palang kuning, lantai merah), pakai **Batasi area**.
    - **Batasi area**: seret di foto untuk membuat kotak. Kotak bisa digeser dari bagian dalamnya, dan ukurannya diubah dari sudut atau sisinya. Hasil dihitung ulang otomatis setiap kotak berubah. **Hapus area** mengembalikan hitungan ke seluruh foto.
@@ -62,9 +62,9 @@ Hasil uji (5 foto pelindung asli + 1 oranye buatan, masing-masing diberi 17 kond
 
 | | Pilih warna | Otomatis (lama) |
 |---|---|---|
-| Ketepatan warna pelindung (F1, rata-rata) | 94,5% | 82,3% |
-| Hitungan tumpukan uji 142 pipa, rata-rata meleset | 9 pipa | 40 pipa |
-| Hitungan dalam batas ±2% | 123 dari 204 foto | 52 dari 204 foto |
+| Ketepatan warna pelindung (F1, rata-rata) | 94,5% | 85,2% |
+| Hitungan tumpukan uji 142 pipa, rata-rata meleset | 9 pipa | 23 pipa |
+| Hitungan dalam batas ±2% | 123 dari 204 foto | 71 dari 204 foto |
 
 Yang masih lemah:
 
