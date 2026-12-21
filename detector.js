@@ -301,6 +301,40 @@
     return { vlo: vloD, vhi, smax: Math.max(0.38, Math.min(0.65, 1.7 * medS)) };
   }
 
+  /* Periksa apakah warna yang dipilih memang ada di foto. Setiap warna berwarna (bukan
+     hitam/coklat) dinilai dari porsi piksel yang cocok dengan rona dan saturasi bawaannya.
+     Bila warna lain jauh lebih banyak daripada warna pilihan, warna itu disarankan. */
+  function presetCheck(data, w, h, sel, roi, wb) {
+    const sp = samplePixels(data, w, h, roi), hv = [0, 0, 0], nS = sp.length / 3;
+    const ids = PRESET_IDS.filter((k) => !PRESETS[k].dark), frac = {};
+    ids.forEach((k) => { frac[k] = 0; });
+    for (let i = 0; i < sp.length; i += 3) {
+      hsv3(sp[i], sp[i + 1], sp[i + 2], hv);
+      if (hv[2] < 0.12) continue;
+      let best = null, bm = 0.5;
+      for (const k of ids) { const m = memberChroma(PRESETS[k], hv[0], hv[1], hv[2], 0.12, 1, 1.8); if (m > bm) { bm = m; best = k; } }
+      if (best) frac[best]++;
+    }
+    for (const k of ids) frac[k] /= nS;
+    let top = null;
+    for (const k of ids) if (!top || frac[k] > frac[top]) top = k;
+    const selC = sel.filter((k) => !PRESETS[k].dark);
+    const mine = selC.reduce((m, k) => Math.max(m, frac[k]), 0);
+    // hanya hitam/coklat yang dipilih: sarankan warna lain bila foto jelas berwarna
+    // Hanya untuk kasus yang jelas: cahaya normal (tidak perlu koreksi), warna lain banyak sekali,
+    // dan warna pilihan hampir tidak ada. Di bawah cahaya sore, ungu/biru/coklat memang tampak
+    // oranye, jadi saran tidak diberikan bila koreksi cahaya dipakai.
+    const lr = wb ? wb.lr || 0 : 0, lb = wb ? wb.lb || 0 : 0;
+    // koreksi yang tidak mungkin berasal dari cahaya nyata (sangat kehijauan/keunguan, atau
+    // membuang biru banyak sekali) berarti warna pilihan dipaksakan pada pelindung warna lain
+    const implausible = lb < -0.35 || lr > 0.35 || (lr < -0.35 && lb < 0.2);
+    const lightOk = (Math.abs(lr) < 0.05 && Math.abs(lb) < 0.05) || implausible;
+    const onlyDark = !selC.length;
+    const need = onlyDark ? 0.5 : 0.12;
+    const suggest = lightOk && top && sel.indexOf(top) < 0 && frac[top] > need && frac[top] > 4 * mine ? top : null;
+    return { frac, suggest };
+  }
+
   /* Mask untuk warna pelindung bawaan yang dipilih.
      Mengembalikan { mask, code } dengan code = rona pengganti per piksel (penanda warna). */
   function maskPresets(data, w, h, sel, roi) {
@@ -1063,7 +1097,8 @@
     return {
       circles: circles.map(c => ({ x: c.x, y: c.y, r: c.r, fill: !!c.fill })),
       radius: r0, mask,
-      light: built.info ? built.info.wb : null      // pengali kanal hasil koreksi warna cahaya
+      light: built.info ? built.info.wb : null,     // pengali kanal hasil koreksi warna cahaya
+      presetCheck: presetMode ? presetCheck(data, w, h, opt.presets, roi, built.info.wb) : null
     };
   }
 

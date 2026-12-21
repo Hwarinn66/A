@@ -93,7 +93,7 @@
 
   function resetResults(full) {
     st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = [];
-    if (full) { st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
+    if (full) { st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
     updateTally();
   }
 
@@ -206,8 +206,14 @@
         st.radius = res.radius; st.counted = true; st.ms = performance.now() - t0;
         // koreksi warna cahaya (sore, lampu kuning/putih) diberi tahu supaya hasilnya bisa dipahami
         const L = res.light;
-        st.lightFixed = !!L && Math.max(Math.abs(Math.log(L.r / L.g)), Math.abs(Math.log(L.b / L.g))) > 0.15;
-        if (!res.circles.length) {
+        const lk = L ? Math.max(Math.abs(L.lr || 0), Math.abs(L.lb || 0)) : 0;
+        st.lightFixed = lk >= 0.55 ? 'kuat' : lk >= 0.15 ? 'ya' : false;
+        const sug = st.colorMode === 'preset' && res.presetCheck;
+        if (sug && sug.suggest) {
+          const P = PipaDetector.PRESETS, nm = (k) => P[k].nama.replace('\u200B', '');
+          showMsg('Warna pelindung di foto ini tampaknya ' + nm(sug.suggest) + ', bukan ' +
+            st.presets.map(nm).join(' / ') + '. Ketuk ' + nm(sug.suggest) + ' supaya hitungannya benar.');
+        } else if (!res.circles.length) {
           showMsg(st.colorMode === 'preset'
             ? 'Tidak ada pipa yang terdeteksi. Pastikan warna yang dipilih sesuai, naikkan sensitivitas, atau ambil warna dari foto.'
             : 'Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas atau pilih warna pelindung dari foto.');
@@ -333,7 +339,9 @@
     if (st.added.length) parts.push('+' + st.added.length + ' ditambah');
     if (st.removed.size) parts.push('−' + st.removed.size + ' dihapus');
     let txt = parts.join(', ');
-    if (st.kind === 'coated' && st.lightFixed) txt += '. Warna cahaya dikoreksi';
+    if (st.kind === 'coated' && st.lightFixed) {
+      txt += st.lightFixed === 'kuat' ? '. Warna cahaya dikoreksi kuat, pastikan warna yang dipilih benar' : '. Warna cahaya dikoreksi';
+    }
     if (st.kind === 'bare' && st.mlUsed && st.ms != null) {
       txt += '. ' + (st.ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' detik di ' + st.mlUsed;
     }
@@ -553,6 +561,22 @@
     renderChips(); render();
   }
 
+  /* Warna diganti setelah menghitung: hasil lama tidak berlaku lagi, jadi langsung dihitung
+     ulang (sama seperti saat area diubah). Tanpa ini, lingkaran dari pilihan warna sebelumnya
+     tetap tampil walau tombol warnanya sudah berganti. */
+  let colorTimer = 0;
+  function colorChanged() {
+    if (!(st.counted || st.recountOnColor) || st.kind !== 'coated') return;
+    clearTimeout(colorTimer);
+    const ready = st.colorMode === 'auto' || (st.colorMode === 'preset' && st.presets.length) || (st.colorMode === 'samples' && st.samples.length);
+    if (!ready) {
+      // belum ada warna: hasil lama dibuang, dan dihitung lagi begitu warna dipilih
+      resetResults(false); st.recountOnColor = true; refreshUI(); render(); return;
+    }
+    st.recountOnColor = false;
+    colorTimer = setTimeout(() => { if (!st.busy) run(); }, 350);   // jeda: memilih beberapa warna berturut-turut
+  }
+
   /* tombol warna bawaan, dibuat dari daftar warna di detector.js */
   function buildSwatches() {
     const P = PipaDetector.PRESETS;
@@ -569,6 +593,7 @@
         if (i >= 0) st.presets.splice(i, 1); else st.presets.push(id);
         st.presets.sort((a, c) => PipaDetector.PRESET_IDS.indexOf(a) - PipaDetector.PRESET_IDS.indexOf(c));
         st.maskCanvas = null; saveColor(); hideMsg(); refreshUI(); render();
+        colorChanged();
       });
       el.swatches.appendChild(b);
     });
@@ -620,6 +645,7 @@
     r.checked = r.value === st.colorMode;
     r.addEventListener('change', () => {
       st.colorMode = r.value; st.maskCanvas = null; saveColor(); hideMsg(); refreshUI(); render();
+      colorChanged();
     });
   });
   buildSwatches();
