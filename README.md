@@ -63,8 +63,8 @@ Hasil uji (5 foto pelindung asli + 1 oranye buatan, masing-masing diberi 17 kond
 | | Pilih warna | Otomatis (lama) |
 |---|---|---|
 | Ketepatan warna pelindung (F1, rata-rata) | 94,5% | 82,3% |
-| Hitungan tumpukan uji 142 pipa, rata-rata meleset | 9 pipa | 32 pipa |
-| Hitungan dalam batas ±2% | 123 dari 204 foto | 54 dari 204 foto |
+| Hitungan tumpukan uji 142 pipa, rata-rata meleset | 9 pipa | 40 pipa |
+| Hitungan dalam batas ±2% | 123 dari 204 foto | 52 dari 204 foto |
 
 Yang masih lemah:
 

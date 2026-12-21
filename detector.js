@@ -762,10 +762,37 @@
       voteMin: 0.2 * TAU * rmin, minSupport: 0.42, minDist: rmin * 1.6, filter, maxOut: 600
     });
     if (found.length < 6) return null;
-    const a = found.map(c => ({ r: c.r, wt: c.support * c.r })).sort((p, q) => p.r - q.r);
-    const tot = a.reduce((s, c) => s + c.wt, 0);
-    let acc = 0, r = a[a.length >> 1].r;
-    for (const c of a) { acc += c.wt; if (acc >= tot / 2) { r = c.r; break; } }
+    const wmed = (list) => {
+      const a = list.map(c => ({ r: c.r, wt: c.support * c.r })).sort((p, q) => p.r - q.r);
+      const tot = a.reduce((s, c) => s + c.wt, 0);
+      let acc = 0;
+      for (const c of a) { acc += c.wt; if (acc >= tot / 2) return c.r; }
+      return a[a.length >> 1].r;
+    };
+    // Jarak ke tetangga terdekat dibanding jari-jari, untuk lingkaran berukuran sekitar r.
+    // Ujung pipa dalam tumpukan tidak bisa saling tumpang-tindih: jarak antarpusat minimal
+    // kira-kira dua kali jari-jari. Kalau lingkaran seukuran r rata-rata berjarak jauh lebih
+    // dekat dari itu, r terlalu besar (lingkaran palsu yang menumpang tepi beberapa pipa).
+    const spacing = (r) => {
+      const near = found.filter(c => Math.abs(c.r - r) < 0.25 * r);
+      if (near.length < 6) return null;
+      const nn = near.map(a => {
+        let m = Infinity;
+        for (const b of near) if (b !== a) m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y));
+        return m;
+      }).sort((p, q) => p - q);
+      return nn[nn.length >> 1] / r;
+    };
+    let r = wmed(found);
+    for (let k = 0; k < 4; k++) {
+      const sp = spacing(r);
+      if (sp == null || sp >= 1.4) break;
+      const smaller = found.filter(c => c.r < r * 0.8);
+      if (smaller.length < 6) break;
+      const r2 = wmed(smaller), sp2 = spacing(r2);
+      if (sp2 == null || sp2 < sp) break;              // yang lebih kecil harus lebih masuk akal
+      r = r2;
+    }
     return { r, found };
   }
 
