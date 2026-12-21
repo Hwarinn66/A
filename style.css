@@ -204,3 +204,24 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
   .empty { padding: 48px 28px; }
   .tools { grid-template-columns: repeat(4, 1fr); }
 }
+
+/* jenis pipa dan model machine learning */
+.cap { margin: 0 0 6px; font-weight: 600; font-size: 14px; color: var(--ink-soft); }
+.kind { display: grid; }
+.mlstatus { margin: 8px 0 0; padding: 8px 12px; border-left: 6px solid var(--yellow); background: var(--panel); font-size: 15px; }
+.mlstatus.bad { border-left-color: var(--danger); }
+.mlstatus.ok { border-left-color: var(--ok); }
+.adv-ml { display: grid; gap: 14px; }
+.tools.three { grid-template-columns: repeat(3, 1fr); }
+
+/* pilihan warna pelindung bawaan (boleh lebih dari satu) */
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 10px; }
+.sw {
+  display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 4px 10px;
+  border: 2px solid var(--line); border-radius: var(--r); background: var(--panel); color: var(--ink);
+  font: inherit; font-weight: 600; font-size: 15px; line-height: 1.15; text-align: left; cursor: pointer;
+}
+.sw span { min-width: 0; overflow-wrap: anywhere; }
+.sw i { width: 22px; height: 22px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, .35); flex: none; }
+.sw[aria-pressed="true"] { background: var(--steel); color: #fff; box-shadow: inset 0 0 0 3px var(--yellow); }
+.sw:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }

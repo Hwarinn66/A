@@ -95,6 +95,276 @@
     return m;
   }
 
+  /* ---------- warna pelindung bawaan ---------- */
+
+  /* Enam warna pelindung di gudang. h = rona (derajat), tol = lebar rona, smin = saturasi minimum
+     pada foto normal, code = rona pengganti untuk penanda kelompok warna (harus saling berjauhan).
+     Angka diukur dari foto tumpukan pelindung asli. */
+  const PRESETS = {
+    oranye: { nama: 'Oranye', rgb: [230, 112, 34], h: 19, tol: 15, smin: 0.32, code: 20 },
+    kuning: { nama: 'Kuning', rgb: [196, 162, 52], h: 45, tol: 12, smin: 0.30, code: 50 },
+    hijau: { nama: 'Hijau', rgb: [96, 167, 92], h: 119, tol: 30, smin: 0.14, code: 120 },
+    biru: { nama: 'Biru', rgb: [110, 128, 160], h: 219, tol: 18, smin: 0.11, code: 215 },
+    ungu: { nama: 'Ungu', rgb: [128, 92, 168], h: 262, tol: 20, smin: 0.11, code: 265 },
+    gelap: { nama: 'Hitam/\u200Bcoklat', rgb: [86, 66, 58], dark: true, code: 330 }
+  };
+  const PRESET_IDS = Object.keys(PRESETS);
+
+  function hdist(a, b) { let d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; }
+
+  // rona, saturasi, kecerahan tanpa membuat objek (dipakai di loop besar)
+  function hsv3(r, g, b, out) {
+    const mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b), d = mx - mn;
+    let h = 0;
+    if (d > 0) {
+      if (mx === r) { h = (g - b) / d; if (h < 0) h += 6; }
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    out[0] = h; out[1] = mx > 0 ? d / mx : 0; out[2] = mx / 255;
+  }
+
+  /* Seberapa cocok satu piksel dengan satu warna (0..1). Batas dibuat landai supaya
+     pencarian koreksi cahaya punya arah yang jelas. */
+  function memberChroma(p, h, s, v, vlo, tolK, sK) {
+    if (v < vlo) return 0;
+    const d = hdist(h, p.h), t = p.tol * tolK;
+    const mh = d <= t ? 1 : d >= t * 1.8 ? 0 : (t * 1.8 - d) / (t * 0.8);
+    if (!mh) return 0;
+    const sm = p.smin * sK;
+    const ms = s >= sm ? 1 : s <= sm * 0.5 ? 0 : (s - sm * 0.5) / (sm * 0.5);
+    return mh * ms;
+  }
+  function memberDark(h, s, v, vlo, vhi, smax) {
+    if (v < vlo || v > vhi || s > (smax || 0.5)) return 0;
+    if (s < 0.14) return 1;                                   // hitam/abu: rona tidak berarti
+    const d = hdist(h, 22);
+    return d <= 35 ? 1 : d >= 60 ? 0 : (60 - d) / 25;        // coklat: rona hangat
+  }
+
+  /* Ambil contoh piksel dari area hitung (paling banyak ~9000) untuk kalibrasi. */
+  function samplePixels(data, w, h, roi) {
+    const x0 = roi ? Math.max(0, roi.x | 0) : 0, y0 = roi ? Math.max(0, roi.y | 0) : 0;
+    const x1 = roi ? Math.min(w, (roi.x + roi.w) | 0) : w, y1 = roi ? Math.min(h, (roi.y + roi.h) | 0) : h;
+    const step = Math.max(1, Math.round(Math.sqrt((x1 - x0) * (y1 - y0) / 9000)));
+    const out = [];
+    for (let y = y0 + (step >> 1); y < y1; y += step) {
+      for (let x = x0 + (step >> 1); x < x1; x += step) {
+        const p = (y * w + x) * 4;
+        out.push(data[p], data[p + 1], data[p + 2]);
+      }
+    }
+    return Float32Array.from(out);
+  }
+
+  /* Koreksi warna cahaya (sore, lampu kuning, lampu putih kebiruan) yang dipandu oleh warna
+     pelindung yang dipilih: cari pengali kanal merah dan biru yang membuat paling banyak piksel
+     jenuh cocok dengan warna pilihan. Koreksi hanya dipakai bila hasilnya jauh lebih baik daripada
+     foto apa adanya, supaya foto bercahaya normal tidak diubah dan kertas/beton tidak "diwarnai". */
+  function guidedWhiteBalance(sp, sel, vlo, vhi) {
+    const nS = sp.length / 3, hv = [0, 0, 0];
+    const chroma = sel.filter((k) => !PRESETS[k].dark).map((k) => PRESETS[k]);
+    const dark = sel.indexOf('gelap') >= 0;
+    const PEN = 0.1, GAIN = 0.08, RATIO = 1.3;
+    const evalWb = (lr, lb) => {
+      const gr = Math.exp(lr), gb = Math.exp(lb), norm = 1 / (0.299 * gr + 0.587 + 0.114 * gb);
+      // porsi "massa warna" (saturasi kuadrat) yang cocok dengan warna pilihan. Benda yang
+      // jenuh (pelindung) paling menentukan; kertas atau beton yang dipaksa berwarna tetap pucat
+      // sehingga hampir tidak menambah nilai.
+      let cw = 0, ct = 0, dk = 0;
+      for (let i = 0; i < sp.length; i += 3) {
+        hsv3(sp[i] * gr * norm, sp[i + 1] * norm, sp[i + 2] * gb * norm, hv);
+        if (hv[2] < vlo) continue;
+        const w2 = hv[1] * hv[1];
+        ct += w2;
+        let m = 0;
+        for (let k = 0; k < chroma.length; k++) { const q = memberChroma(chroma[k], hv[0], hv[1], hv[2], vlo, 1, 1); if (q > m) m = q; }
+        cw += m * w2;
+        if (dark && m < 0.5) dk += memberDark(hv[0], hv[1], hv[2], vlo, vhi);
+      }
+      const sum = (chroma.length && ct ? cw / ct : 0) + (dark ? 0.5 * dk / nS : 0);
+      return { gr, gb, lr, lb, sum, score: sum - PEN * (lr * lr + lb * lb) };
+    };
+    const id = evalWb(0, 0);
+    let best = id;
+    for (let lr = -0.7; lr <= 0.701; lr += 0.1) {
+      for (let lb = -0.7; lb <= 0.701; lb += 0.1) {
+        if (Math.abs(lr) < 0.05 && Math.abs(lb) < 0.05) continue;
+        const r = evalWb(lr, lb);
+        if (r.score > best.score) best = r;
+      }
+    }
+    // koreksi kecil yang hanya menambah sedikit kecocokan tidak dipakai
+    if (best !== id && !(best.sum >= id.sum * RATIO && best.sum >= id.sum + GAIN)) best = id;
+    return best;
+  }
+
+  /* Cari puncak rona pelindung di sekitar rona bawaannya (setelah koreksi cahaya), supaya
+     pergeseran kecil karena kamera, embun, atau warna terlalu jenuh tetap tertangkap. */
+  function calibrateChroma(p, Hs, Ss, Vs, vlo, lo, hi) {
+    const bins = new Float32Array(360);
+    let cnt = 0;
+    for (let i = 0; i < Hs.length; i++) {
+      if (Vs[i] < vlo || Ss[i] < p.smin * 0.45) continue;
+      const d = hdist(Hs[i], p.h);
+      const signed = ((Hs[i] - p.h + 540) % 360) - 180;
+      if (signed < -lo || signed > hi || d > 60) continue;
+      bins[Math.round(Hs[i]) % 360] += Math.min(1, Ss[i] / p.smin);
+      cnt++;
+    }
+    if (cnt < Hs.length * 0.004) return { h: p.h, tol: p.tol, smin: p.smin, found: false };
+    // ratakan histogram (jendela 9 derajat) lalu ambil puncak
+    let bestH = p.h, bestV = -1;
+    for (let c = 0; c < 360; c++) {
+      let v = 0;
+      for (let k = -4; k <= 4; k++) v += bins[(c + k + 360) % 360];
+      const signed = ((c - p.h + 540) % 360) - 180;
+      if (signed < -lo || signed > hi) continue;
+      if (v > bestV) { bestV = v; bestH = c; }
+    }
+    // sebaran rona di sekitar puncak -> lebar toleransi
+    let sw = 0, s2 = 0;
+    const Sm = [];
+    for (let i = 0; i < Hs.length; i++) {
+      if (Vs[i] < vlo || Ss[i] < p.smin * 0.45) continue;
+      const d = hdist(Hs[i], bestH);
+      if (d > p.tol * 1.6) continue;
+      sw++; s2 += d * d; Sm.push(Ss[i]);
+    }
+    const sd = sw ? Math.sqrt(s2 / sw) : p.tol / 2;
+    const tol = Math.max(p.tol * 0.7, Math.min(p.tol * 1.5, 2.2 * sd + 4));
+    Sm.sort((a, b) => a - b);
+    const medS = Sm.length ? Sm[Sm.length >> 1] : p.smin * 2;
+    // foto pucat/berembun: ambang saturasi ikut turun, tapi tidak sampai menangkap abu-abu
+    let smin = Math.max(0.06, Math.min(p.smin, 0.5 * medS));
+    // kelompok yang hampir abu-abu (mis. kertas putih kebiruan untuk warna biru) bukan pelindung
+    if (medS < 0.17) smin = Math.max(smin, Math.min(0.3, medS * 1.5));
+    // dua kelompok saturasi yang jelas terpisah (mis. pelindung jenuh dan kertas/beton yang
+    // kena cahaya kekuningan): ambil kelompok yang jenuh saja
+    if (Sm.length > 200) {
+      const hist = new Float64Array(64);
+      for (const v of Sm) hist[Math.min(63, (v * 64) | 0)]++;
+      const t = otsu(hist);
+      let n0 = 0, s0 = 0, n1 = 0, s1 = 0;
+      for (const v of Sm) { if (v < t) { n0++; s0 += v; } else { n1++; s1 += v; } }
+      if (n0 > Sm.length * 0.08 && n1 > Sm.length * 0.08) {
+        const m0 = s0 / n0, m1 = s1 / n1;
+        let gap = 0;                                    // lembah di antara kedua kelompok
+        const tb = Math.min(62, Math.max(1, (t * 64) | 0));
+        const peak0 = Math.max(...hist.slice(0, tb)), peak1 = Math.max(...hist.slice(tb));
+        const valley = Math.min(hist[tb - 1], hist[tb], hist[tb + 1]);
+        gap = valley / Math.min(peak0, peak1);
+        if (m0 < 0.7 * m1 && gap < 0.25) smin = Math.max(smin, t);
+      }
+    }
+    return { h: bestH, tol, smin, found: true };
+  }
+
+  /* Batas untuk pelindung hitam/coklat gelap. Warnanya hampir abu-abu, jadi yang menentukan
+     adalah kecerahan relatif: pelindung lebih gelap dari latar terang (kayu, kertas, dinding).
+     Batas atas dicari dari lembah histogram kecerahan; saturasi maksimum ikut naik bila foto
+     terlalu jenuh atau kontras. */
+  function calibrateDark(Hs, Ss, Vs, vlo) {
+    const vals = [], sv = [];
+    for (let i = 0; i < Hs.length; i++) {
+      if (Vs[i] < vlo) continue;
+      if (Ss[i] < 0.18 || (hdist(Hs[i], 22) < 50 && Ss[i] < 0.7)) { vals.push(Vs[i]); sv.push(Ss[i]); }
+    }
+    let vhi = 0.97;
+    if (vals.length > 200) {
+      const hist = new Float64Array(64);
+      for (const v of vals) hist[Math.min(63, (v * 64) | 0)]++;
+      const t = otsu(hist), tb = Math.min(62, Math.max(1, (t * 64) | 0));
+      const peak0 = Math.max(...hist.slice(0, tb)), peak1 = Math.max(...hist.slice(tb));
+      const valley = Math.min(hist[tb - 1], hist[tb], hist[tb + 1]);
+      if (valley / Math.min(peak0, peak1) < 0.45 && t > 0.6) vhi = Math.min(0.97, t + 0.04);
+    }
+    // batas bawah: celah dan lubang pipa jauh lebih gelap dari pelindung coklat. Bila kecerahan
+    // terbelah dua dengan jelas, kelompok yang paling gelap tidak dihitung sebagai pelindung.
+    let vloD = vlo;
+    if (vals.length > 200) {
+      const hist = new Float64Array(64);
+      let k = 0;
+      for (const v of vals) if (v <= vhi) { hist[Math.min(63, (v * 64) | 0)]++; k++; }
+      if (k > 200) {
+        const t = otsu(hist), tb = Math.min(62, Math.max(1, (t * 64) | 0));
+        const peak0 = Math.max(...hist.slice(0, tb)), peak1 = Math.max(...hist.slice(tb));
+        const valley = Math.min(hist[tb - 1], hist[tb], hist[tb + 1]);
+        if (valley / Math.min(peak0, peak1) < 0.5 && t < 0.5) vloD = Math.max(vlo, t * 0.85);
+      }
+    }
+    const sIn = [];
+    for (let i = 0; i < vals.length; i++) if (vals[i] <= vhi && vals[i] >= vloD) sIn.push(sv[i]);
+    sIn.sort((a, b) => a - b);
+    const medS = sIn.length ? sIn[sIn.length >> 1] : 0.2;
+    return { vlo: vloD, vhi, smax: Math.max(0.38, Math.min(0.65, 1.7 * medS)) };
+  }
+
+  /* Mask untuk warna pelindung bawaan yang dipilih.
+     Mengembalikan { mask, code } dengan code = rona pengganti per piksel (penanda warna). */
+  function maskPresets(data, w, h, sel, roi) {
+    const n = w * h;
+    sel = sel.filter((k) => PRESETS[k]);
+    const sp = samplePixels(data, w, h, roi);
+    const nS = sp.length / 3;
+    const hv = [0, 0, 0];
+    // batas gelap relatif terhadap bagian terang foto (foto gelap tetap terbaca)
+    const Vsmp = new Float32Array(nS);
+    for (let i = 0; i < nS; i++) Vsmp[i] = Math.max(sp[3 * i], sp[3 * i + 1], sp[3 * i + 2]) / 255;
+    const v95 = percentile(Vsmp, nS, 0.95);
+    const vlo = Math.max(0.035, 0.12 * v95);
+    const vhiDark = Math.min(0.92, Math.max(0.62, 0.9 * v95));
+
+    const wb = guidedWhiteBalance(sp, sel, vlo, vhiDark);
+    const norm = 1 / (0.299 * wb.gr + 0.587 + 0.114 * wb.gb);
+    const kr = wb.gr * norm, kg = norm, kb = wb.gb * norm;
+
+    // kalibrasi per warna pada contoh piksel yang sudah dikoreksi
+    const Hs = new Float32Array(nS), Ss = new Float32Array(nS), Vs = new Float32Array(nS);
+    for (let i = 0; i < nS; i++) {
+      hsv3(sp[3 * i] * kr, sp[3 * i + 1] * kg, sp[3 * i + 2] * kb, hv);
+      Hs[i] = hv[0]; Ss[i] = hv[1]; Vs[i] = hv[2];
+    }
+    const chromaIds = sel.filter((k) => !PRESETS[k].dark).sort((a, b) => PRESETS[a].h - PRESETS[b].h);
+    const cal = chromaIds.map((k, i) => {
+      const p = PRESETS[k];
+      // jendela pencarian: sampai separuh jarak ke warna terpilih tetangga, paling jauh 30 derajat
+      let lo = 30, hi = 30;
+      if (chromaIds.length > 1) {
+        const prev = PRESETS[chromaIds[(i - 1 + chromaIds.length) % chromaIds.length]];
+        const next = PRESETS[chromaIds[(i + 1) % chromaIds.length]];
+        lo = Math.min(lo, hdist(p.h, prev.h) / 2); hi = Math.min(hi, hdist(p.h, next.h) / 2);
+      }
+      return Object.assign({ id: k, code: p.code }, calibrateChroma(p, Hs, Ss, Vs, vlo, lo, hi));
+    });
+    const dark = sel.indexOf('gelap') >= 0;
+    const dk = dark ? calibrateDark(Hs, Ss, Vs, vlo) : null;
+
+    const mask = new Uint8Array(n), code = new Float32Array(n);
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      hsv3(data[p] * kr, data[p + 1] * kg, data[p + 2] * kb, hv);
+      const hh = hv[0], ss = hv[1], vv = hv[2];
+      if (vv < vlo) continue;
+      let bestC = -1, bestS = 0;
+      for (let k = 0; k < cal.length; k++) {
+        const c = cal[k];
+        // piksel gelap punya warna yang tidak stabil (derau kamera): minta saturasi lebih tinggi
+        if (ss < c.smin || ss < 0.025 / vv) continue;
+        const d = hdist(hh, c.h);
+        if (d > c.tol) continue;
+        const sc = 1 - d / (c.tol * 2);
+        if (sc > bestS) { bestS = sc; bestC = c.code; }
+      }
+      if (dark && memberDark(hh, ss, vv, dk.vlo, dk.vhi, dk.smax) > 0.5) {
+        // oranye/kuning hanya menang dari coklat bila saturasinya jelas lebih tinggi
+        if (bestC < 0 || ((bestC === PRESETS.oranye.code || bestC === PRESETS.kuning.code) && ss < dk.smax * 0.8)) bestC = PRESETS.gelap.code;
+      }
+      if (bestC >= 0) { mask[i] = 1; code[i] = bestC; }
+    }
+    return { mask, code, wb: { r: kr, g: kg, b: kb, lr: wb.lr, lb: wb.lb }, cal, dark: dk };
+  }
+
   /* Rata-rata warna di sekitar satu titik (untuk kalibrasi dengan ketukan). */
   function sampleColor(imageData, cx, cy, rad) {
     const { width: w, height: h, data } = imageData;
@@ -261,7 +531,11 @@
      menghadap pusat, per jarak. support = jumlah tepi pada jari-jari terbaik / keliling. */
   function fitRadius(E, cx, cy, rmin, rmax) {
     const G = E.G, len = rmax - rmin + 3;
-    const hist = new Float32Array(len);
+    // E.polar: tepi dengan arah terang-gelap berlawanan dihitung terpisah, lalu diambil yang
+    // terbanyak. Tepi lingkaran pelindung yang benar searah semua (pelindung lebih terang atau
+    // lebih gelap dari sekelilingnya); lingkaran palsu yang menumpang tepi beberapa pipa tidak.
+    const polar = !!E.polar;
+    const hist = new Float32Array(len), histN = polar ? new Float32Array(len) : hist;
     const lo = rmin - 1, hi = rmax + 1;
     const gx0 = Math.max(0, ((cx - hi) / G) | 0), gx1 = Math.min(E.gw - 1, ((cx + hi) / G) | 0);
     const gy0 = Math.max(0, ((cy - hi) / G) | 0), gy1 = Math.min(E.gh - 1, ((cy + hi) / G) | 0);
@@ -274,22 +548,54 @@
           const ddx = E.x[k] - cx, ddy = E.y[k] - cy, d2 = ddx * ddx + ddy * ddy;
           if (d2 < lo2 || d2 > hi2) continue;
           const d = Math.sqrt(d2);
-          const cosA = Math.abs((E.dx[k] * ddx + E.dy[k] * ddy) / d);
-          if (cosA < 0.8) continue;
-          hist[Math.round(d) - rmin + 1]++;
+          const cs = (E.dx[k] * ddx + E.dy[k] * ddy) / d;
+          if (cs > -0.8 && cs < 0.8) continue;
+          (cs > 0 ? hist : histN)[Math.round(d) - rmin + 1]++;
         }
       }
     }
-    let best = -1, bi = 1;
-    for (let i = 1; i < len - 1; i++) {
-      const s = hist[i - 1] + hist[i] + hist[i + 1];
-      if (s > best) { best = s; bi = i; }
+    let best = -1, bi = 1, H = hist;
+    for (const hh of polar ? [hist, histN] : [hist]) {
+      for (let i = 1; i < len - 1; i++) {
+        const s = hh[i - 1] + hh[i] + hh[i + 1];
+        if (s > best) { best = s; bi = i; H = hh; }
+      }
     }
     if (best <= 0) return null;
-    const r = (hist[bi - 1] * (bi - 1) + hist[bi] * bi + hist[bi + 1] * (bi + 1)) / best + rmin - 1;
+    const r = (H[bi - 1] * (bi - 1) + H[bi] * bi + H[bi + 1] * (bi + 1)) / best + rmin - 1;
     const f = visibleFrac(cx, cy, r, E.B);
     if (f < 0.45) return null;                  // kurang dari separuh pipa yang masuk foto
-    return { r, support: best / (TAU * r * f), vis: f };
+    const out = { r, support: best / (TAU * r * f), vis: f, hole: 0 };
+    if (E.hole) out.hole = holeSupport(E, cx, cy, r, f);
+    return out;
+  }
+
+  /* Pelindung berlubang: tepi lubang (bagian dalam pipa) berupa lingkaran kedua yang sepusat,
+     berjari-jari kira-kira 0,4 sampai 0,75 kali jari-jari pelindung. Lingkaran palsu di antara
+     pipa tidak punya lingkaran sepusat ini. Mengembalikan porsi keliling lubang yang bertepi. */
+  function holeSupport(E, cx, cy, r, f) {
+    const G = E.G, a = Math.max(2, Math.floor(r * 0.4)), b = Math.ceil(r * 0.75), len = b - a + 3;
+    const hist = new Float32Array(len);
+    const gx0 = Math.max(0, ((cx - b - 1) / G) | 0), gx1 = Math.min(E.gw - 1, ((cx + b + 1) / G) | 0);
+    const gy0 = Math.max(0, ((cy - b - 1) / G) | 0), gy1 = Math.min(E.gh - 1, ((cy + b + 1) / G) | 0);
+    const lo2 = (a - 1) * (a - 1), hi2 = (b + 1) * (b + 1);
+    for (let gy = gy0; gy <= gy1; gy++) {
+      for (let gx = gx0; gx <= gx1; gx++) {
+        const c = gy * E.gw + gx;
+        for (let q = E.cellStart[c], e = E.cellStart[c + 1]; q < e; q++) {
+          const k = E.cellList[q];
+          const ddx = E.x[k] - cx, ddy = E.y[k] - cy, d2 = ddx * ddx + ddy * ddy;
+          if (d2 < lo2 || d2 > hi2) continue;
+          const d = Math.sqrt(d2);
+          if (Math.abs((E.dx[k] * ddx + E.dy[k] * ddy) / d) < 0.85) continue;
+          hist[Math.round(d) - a + 1]++;
+        }
+      }
+    }
+    let best = 0, bi = 1;
+    for (let i = 1; i < len - 1; i++) { const s = hist[i - 1] + hist[i] + hist[i + 1]; if (s > best) { best = s; bi = i; } }
+    const rh = bi + a - 1;
+    return rh > 0 ? best / (TAU * rh * f) : 0;
   }
 
   /* Porsi keliling lingkaran yang berada di dalam foto (atau area yang dibatasi).
@@ -345,27 +651,71 @@
       }
       if (close) continue;
       const fit = fitRadius(E, cx, cy, rmin, rmax);
-      if (!fit || fit.support < o.minSupport) continue;
-      if (o.filter && !o.filter(cx, cy, fit.r)) continue;
+      // tepi lubang yang sepusat menambah keyakinan (pelindung berlubang)
+      if (fit && fit.hole >= 0.5) fit.support += 0.12 * Math.min(1, (fit.hole - 0.5) / 0.3 + 0.5);
+      if (!fit || fit.support < o.minSupport - (o.bonus || 0)) continue;
+      if (o.filter) {
+        // filter mengembalikan porsi warna (0 = ditolak). Dengan warna pelindung yang sudah
+        // dikenali, lingkaran yang warnanya sangat penuh boleh punya tepi sedikit lebih lemah
+        // (tepi luar pelindung berlubang sering kalah kuat dari tepi lubangnya).
+        const cov = o.filter(cx, cy, fit.r);
+        if (!cov) continue;
+        const b = o.bonus ? o.bonus * Math.max(0, Math.min(1, (cov - 0.7) / 0.2)) : 0;
+        if (fit.support < o.minSupport - b) continue;
+      }
       out.push({ x: cx, y: cy, r: fit.r, support: fit.support });
       if (o.maxOut && out.length >= o.maxOut) break;
     }
-    return out;
+    if (!o.byScore) return out;
+    // urutan kedua: semua kandidat yang lolos dinilai ulang dari kekuatan tepinya, bukan dari
+    // jumlah suara. Lingkaran palsu yang menumpang beberapa pipa sering bersuara banyak tetapi
+    // tepinya tidak membentuk satu lingkaran utuh.
+    const pool = [];
+    for (let q = 0; q < cand.length; q++) {
+      const i = cand[q], cx = i % w, cy = (i / w) | 0;
+      const fit = fitRadius(E, cx, cy, rmin, rmax);
+      if (fit && fit.hole >= 0.5) fit.support += 0.12 * Math.min(1, (fit.hole - 0.5) / 0.3 + 0.5);
+      if (!fit || fit.support < o.minSupport - (o.bonus || 0)) continue;
+      const cov = o.filter ? o.filter(cx, cy, fit.r) : 1;
+      if (!cov) continue;
+      const b = o.bonus ? o.bonus * Math.max(0, Math.min(1, (cov - 0.7) / 0.2)) : 0;
+      if (fit.support < o.minSupport - b) continue;
+      pool.push({ x: cx, y: cy, r: fit.r, support: fit.support, sc: fit.support + b });
+    }
+    pool.sort((a, b) => b.sc - a.sc);
+    const res = [];
+    for (const c of pool) {
+      let close = false;
+      for (let j = 0; j < res.length; j++) {
+        const ddx = res[j].x - c.x, ddy = res[j].y - c.y;
+        if (ddx * ddx + ddy * ddy < md2) { close = true; break; }
+      }
+      if (!close) res.push(c);
+    }
+    return res;
   }
 
   /* ---------- fungsi utama ---------- */
 
   /* Mask warna untuk opsi yang sama dengan detect(); dipakai juga untuk pratinjau "Lihat warna". */
-  function buildMask(data, n, opt) {
+  /* Mengembalikan { mask, H }: H = rona per piksel yang dipakai untuk mengelompokkan warna
+     lingkaran (rona asli, atau rona pengganti per warna bawaan). */
+  function buildMask(data, w, h, opt) {
+    const n = w * h;
+    if (opt.colorMode === 'preset' && opt.presets && opt.presets.length) {
+      const r = maskPresets(data, w, h, opt.presets, opt.roi);
+      return { mask: r.mask, H: r.code, info: r };
+    }
     const hsv = toHSV(data, n);
-    return (opt.colorMode === 'samples' && opt.samples && opt.samples.length)
+    const mask = (opt.colorMode === 'samples' && opt.samples && opt.samples.length)
       ? maskSamples(hsv, n, opt.samples, opt.hueTol || 20)
       : maskAuto(hsv, n);
+    return { mask, H: hsv.H };
   }
 
   function colorMask(imageData, opt) {
-    const n = imageData.width * imageData.height;
-    return buildMask(stretch(imageData.data, n), n, opt || {});
+    const w = imageData.width, h = imageData.height;
+    return buildMask(stretch(imageData.data, w * h), w, h, opt || {}).mask;
   }
 
 
@@ -380,30 +730,107 @@
     if (found.length < 6) return null;
     const a = found.map(c => ({ r: c.r, wt: c.support * c.r })).sort((p, q) => p.r - q.r);
     const tot = a.reduce((s, c) => s + c.wt, 0);
-    let acc = 0;
-    for (const c of a) { acc += c.wt; if (acc >= tot / 2) return c.r; }
-    return a[a.length >> 1].r;
+    let acc = 0, r = a[a.length >> 1].r;
+    for (const c of a) { acc += c.wt; if (acc >= tot / 2) { r = c.r; break; } }
+    return { r, found };
+  }
+
+  /* Porsi warna di cincin luar (0,6R..0,92R) dan di tengah (sampai 0,45R). */
+  function coverParts(mask, w, h, cx, cy, R) {
+    const o2 = (R * 0.92) * (R * 0.92), i2 = (R * 0.6) * (R * 0.6), c2 = (R * 0.45) * (R * 0.45), rr = R * 0.92;
+    let tb = 0, hb = 0, tc = 0, hc = 0;
+    for (let y = Math.max(0, Math.floor(cy - rr)); y <= Math.min(h - 1, Math.ceil(cy + rr)); y++) {
+      for (let x = Math.max(0, Math.floor(cx - rr)); x <= Math.min(w - 1, Math.ceil(cx + rr)); x++) {
+        const dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+        if (d2 > o2) continue;
+        const m = mask[y * w + x];
+        if (d2 >= i2) { tb++; hb += m; } else if (d2 <= c2) { tc++; hc += m; }
+      }
+    }
+    return { band: tb ? hb / tb : 0, inner: tc ? hc / tc : 1 };
+  }
+
+  /* Pelindung berlubang: tepi lubang sering lebih tegas dari tepi luar pelindung, sehingga
+     perkiraan jari-jari bisa terkunci ke lubang. Bila di sekitar sebagian besar lingkaran itu
+     ada lingkaran sepusat yang lebih besar dengan cincin berwarna dan tengah tidak berwarna,
+     jari-jari yang benar adalah yang besar. */
+  function ringRadius(E, mask, w, h, est) {
+    const r0 = est.r;
+    const near = est.found.filter(c => Math.abs(c.r - r0) < 0.25 * r0)
+      .sort((a, b) => b.support - a.support).slice(0, 80);
+    if (near.length < 6) return r0;
+    // 1) jarak antarpusat: pipa dalam tumpukan bersentuhan, jadi jarak ke tetangga terdekat
+    //    kira-kira dua kali jari-jari pelindung. Kalau jauh lebih besar, yang terdeteksi lubangnya.
+    const nn = near.map((a) => {
+      let m = Infinity;
+      for (const b of near) if (b !== a) m = Math.min(m, Math.hypot(a.x - b.x, a.y - b.y));
+      return m;
+    }).sort((a, b) => a - b);
+    const sp = nn[nn.length >> 1];
+    let cand = [];
+    if (sp > 2.9 * r0 && sp < 5 * r0) cand.push(sp / 2);
+    // 2) lingkaran sepusat yang lebih besar dengan cincin berwarna dan tengah tidak berwarna
+    const big = [];
+    for (const c of near) {
+      const f = fitRadius(E, c.x, c.y, Math.round(1.4 * r0), Math.round(2.4 * r0));
+      if (!f || f.support < 0.3) continue;
+      const cp = coverParts(mask, w, h, c.x, c.y, f.r);
+      if (cp.band >= 0.65 && cp.inner < 0.35) big.push(f.r);
+    }
+    if (big.length >= Math.max(4, 0.4 * near.length)) { big.sort((a, b) => a - b); cand.push(big[big.length >> 1]); }
+    // periksa: tepi luar pada jari-jari besar harus ada di sebagian besar pusat
+    for (const R of cand) {
+      let ok = 0, okm = 0, rs = [];
+      for (const c of near) {
+        const f = fitRadius(E, c.x, c.y, Math.round(0.85 * R), Math.round(1.15 * R));
+        if (f && f.support >= 0.17) { ok++; rs.push(f.r); }
+        const cp = coverParts(mask, w, h, c.x, c.y, R);
+        if (cp.band >= 0.6 && cp.inner < 0.4) okm++;
+      }
+      // foto buram: tepi luar lemah, tetapi warna cincinnya tetap terlihat jelas
+      if (okm >= 0.3 * near.length && ok >= 0.2 * near.length) { rs.sort((a, b) => a - b); return rs.length >= 3 ? rs[rs.length >> 1] : R; }
+      if (ok >= 0.3 * near.length) { rs.sort((a, b) => a - b); return rs[rs.length >> 1]; }
+    }
+    return r0;
   }
 
   /* ---------- pasca-proses: buang yang salah, isi celah ---------- */
 
-  /* Porsi piksel berwarna pelindung di dalam lingkaran, dan rona rata-ratanya. */
-  function statDisk(mask, H, w, h, cx, cy, rr) {
-    const r2 = rr * rr;
-    const xa = Math.max(0, Math.floor(cx - rr)), xb = Math.min(w - 1, Math.ceil(cx + rr));
-    const ya = Math.max(0, Math.floor(cy - rr)), yb = Math.min(h - 1, Math.ceil(cy + rr));
-    let tot = 0, hit = 0, sx = 0, sy = 0;
+  /* Porsi piksel berwarna pelindung pada lingkaran, dan rona rata-ratanya.
+     Dihitung di dua tempat: cakram tengah (radius dr x R) dan cincin luar (0,6R sampai 0,92R).
+     Pelindung berlubang (tengahnya memperlihatkan bagian dalam pipa) hanya berwarna di cincin,
+     jadi yang dipakai adalah nilai terbesar dari keduanya. */
+  function statDisk(mask, H, w, h, cx, cy, R, dr, ring) {
+    const rOut = R * 0.92, rIn2 = (R * 0.6) * (R * 0.6), rD2 = (R * dr) * (R * dr), rO2 = rOut * rOut;
+    const xa = Math.max(0, Math.floor(cx - rOut)), xb = Math.min(w - 1, Math.ceil(cx + rOut));
+    const ya = Math.max(0, Math.floor(cy - rOut)), yb = Math.min(h - 1, Math.ceil(cy + rOut));
+    let t1 = 0, h1 = 0, t2 = 0, h2 = 0, sx = 0, sy = 0, hit = 0;
     for (let y = ya; y <= yb; y++) {
       for (let x = xa; x <= xb; x++) {
-        const dx = x - cx, dy = y - cy;
-        if (dx * dx + dy * dy > r2) continue;
-        tot++;
-        const i = y * w + x;
-        if (mask[i]) { hit++; const a = H[i] * Math.PI / 180; sx += Math.cos(a); sy += Math.sin(a); }
+        const dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+        if (d2 > rO2) continue;
+        const i = y * w + x, m = mask[i];
+        if (d2 <= rD2) { t1++; h1 += m; }
+        if (d2 >= rIn2) { t2++; h2 += m; }
+        if (m) { hit++; const a = H[i] * Math.PI / 180; sx += Math.cos(a); sy += Math.sin(a); }
       }
     }
     let hue = Math.atan2(sy, sx) * 180 / Math.PI; if (hue < 0) hue += 360;
-    return { cover: tot ? hit / tot : 0, hue: hit ? hue : -1 };
+    if (!ring) {
+      // cara lama (mode Otomatis dan Dari foto): hanya cakram tengah
+      let hue0 = -1, sx0 = 0, sy0 = 0, k0 = 0;
+      const ya0 = Math.max(0, Math.floor(cy - R * dr)), yb0 = Math.min(h - 1, Math.ceil(cy + R * dr));
+      const xa0 = Math.max(0, Math.floor(cx - R * dr)), xb0 = Math.min(w - 1, Math.ceil(cx + R * dr));
+      for (let y = ya0; y <= yb0; y++) for (let x = xa0; x <= xb0; x++) {
+        const dx = x - cx, dy = y - cy;
+        if (dx * dx + dy * dy > rD2) continue;
+        const i = y * w + x;
+        if (mask[i]) { const a = H[i] * Math.PI / 180; sx0 += Math.cos(a); sy0 += Math.sin(a); k0++; }
+      }
+      if (k0) { hue0 = Math.atan2(sy0, sx0) * 180 / Math.PI; if (hue0 < 0) hue0 += 360; }
+      return { cover: t1 ? h1 / t1 : 0, hue: hue0 };
+    }
+    return { cover: Math.max(t1 ? h1 / t1 : 0, t2 ? h2 / t2 : 0), hue: hit ? hue : -1 };
   }
 
   function meanHue(cs) {
@@ -466,7 +893,7 @@
      - titik ketiga dari segitiga dua pipa yang bersentuhan (pipa yang menopang atau ditopang).
      Titik itu dihitung sebagai pipa bila kosong, dikelilingi paling sedikit tiga pipa,
      dan warnanya sama dengan pelindung pipa di sekitarnya. */
-  function fillGaps(cs, d, r0, E, rmin, rmax, diskStat) {
+  function fillGaps(cs, d, r0, E, rmin, rmax, diskStat, refine) {
     const pts = [];
     for (let i = 0; i < cs.length; i++) {
       for (let j = i + 1; j < cs.length; j++) {
@@ -504,7 +931,19 @@
       if (best.s < 0.12) best = { x: Math.round(g.x), y: Math.round(g.y), r: r0, s: 0 };
       if (visibleFrac(best.x, best.y, best.r, E.B) < 0.5) continue;
       if (!free(best.x, best.y, d * 0.7) || !out.every(c => Math.hypot(c.x - best.x, c.y - best.y) >= d * 0.7)) continue;
-      const st = diskStat(best.x, best.y, r0 * 0.6);
+      let st = diskStat(best.x, best.y, r0, 0.6);
+      if (refine && st.cover < 0.75) {
+        // geser titik ke posisi yang warnanya paling penuh (tepi pelindung gelap sering lemah)
+        const R2 = Math.round(d * 0.25);
+        for (let dy = -R2; dy <= R2; dy += 2) {
+          for (let dx = -R2; dx <= R2; dx += 2) {
+            const x = Math.round(g.x + dx), y = Math.round(g.y + dy);
+            const t = diskStat(x, y, r0, 0.6);
+            if (t.cover > st.cover) { st = t; best = { x, y, r: r0, s: 0 }; }
+          }
+        }
+        if (!free(best.x, best.y, d * 0.7) || !out.every(c => Math.hypot(c.x - best.x, c.y - best.y) >= d * 0.7)) continue;
+      }
       if (st.cover < 0.75 || st.hue < 0) continue;
       const ref = meanHue(near);
       if (ref >= 0 && hueDist(ref, st.hue) > 15) continue;
@@ -514,7 +953,8 @@
   }
 
   /**
-   * opt.colorMode   'auto' (semua warna jenuh) | 'samples' (warna dari ketukan)
+   * opt.colorMode   'auto' (semua warna jenuh) | 'preset' (warna bawaan) | 'samples' (warna dari ketukan)
+   * opt.presets     ['oranye', 'ungu', ...] untuk colorMode 'preset'
    * opt.samples     [{h, s, v}]
    * opt.roi         {x, y, w, h} | null
    * opt.radius      jari-jari (px) | null = otomatis
@@ -545,26 +985,41 @@
       for (let i = 0; i < n; i++) mag[i] = Math.max(mag[i] / t1, magN[i] / t2);
     }
     const E = buildEdges(gx, gy, mag, w, h, opt.illum !== false ? 0.14 : frac, roi);   // gabungan dua peta: ambil porsi sedikit lebih besar
+    const presetMode = opt.colorMode === 'preset' && opt.presets && opt.presets.length;
+    E.polar = !!opt.polar;
+    E.hole = opt.hole != null ? !!opt.hole : !!presetMode;
 
-    const mask = buildMask(data, n, opt);
+    const built = buildMask(data, w, h, opt), mask = built.mask;
+    // mask yang menutupi hampir seluruh area hitung (mis. embun tebal bercampur cahaya sore)
+    // tidak bisa membedakan pelindung dari celah; jangan terlalu dipercaya
+    let mk = 0, mt = 0;
+    for (let y = roi.y; y < roi.y + roi.h; y += 2) for (let x = roi.x; x < roi.x + roi.w; x += 2) { mt++; mk += mask[y * w + x]; }
+    const maskWeak = mt > 0 && mk / mt > 0.85;
+    // lingkaran diterima bila cakramnya, atau cincin luarnya (pelindung berlubang), cukup berwarna
     const filter = function (cx, cy, r) {
-        const rr = r * 0.85, r2 = rr * rr;
-        const xa = Math.max(0, Math.floor(cx - rr)), xb = Math.min(w - 1, Math.ceil(cx + rr));
-        const ya = Math.max(0, Math.floor(cy - rr)), yb = Math.min(h - 1, Math.ceil(cy + rr));
-        let tot = 0, hit = 0;
-        for (let y = ya; y <= yb; y++) {
-          for (let x = xa; x <= xb; x++) {
-            const dx = x - cx, dy = y - cy;
-            if (dx * dx + dy * dy <= r2) { tot++; hit += mask[y * w + x]; }
-          }
+      const rr = r * 0.88, r2 = rr * rr, ri2 = (r * 0.6) * (r * 0.6), rd2 = (r * 0.85) * (r * 0.85);
+      const xa = Math.max(0, Math.floor(cx - rr)), xb = Math.min(w - 1, Math.ceil(cx + rr));
+      const ya = Math.max(0, Math.floor(cy - rr)), yb = Math.min(h - 1, Math.ceil(cy + rr));
+      let t1 = 0, h1 = 0, t2 = 0, h2 = 0;
+      for (let y = ya; y <= yb; y++) {
+        for (let x = xa; x <= xb; x++) {
+          const dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+          if (d2 > r2) continue;
+          const m = mask[y * w + x];
+          if (d2 <= rd2) { t1++; h1 += m; }
+          if (d2 >= ri2) { t2++; h2 += m; }
         }
-      return tot > 0 && hit / tot >= (opt.cover || 0.5);
+      }
+      const c = opt.cover || 0.5, a = t1 ? h1 / t1 : 0, b = t2 ? h2 / t2 : 0;
+      if (!presetMode) return a >= c ? a : 0;          // mode Otomatis/Dari foto: seperti sebelumnya
+      return (a >= c || b >= c + 0.1) ? Math.max(a, b) : 0;
     };
 
     let r0 = opt.radius || null;
     if (!r0) {
-      r0 = estimateRadius(E, w, h, filter);
-      if (!r0) return { error: 'radius' };
+      const est = estimateRadius(E, w, h, filter);
+      if (!est) return { error: 'radius' };
+      r0 = presetMode ? ringRadius(E, mask, w, h, est) : est.r;
     }
     const rmin = Math.max(3, Math.round(r0 * 0.78)), rmax = Math.round(r0 * 1.28);
     const sens = opt.sens == null ? 0.5 : opt.sens;
@@ -572,12 +1027,13 @@
       voteMin: 0.2 * TAU * rmin,
       minSupport: 0.55 - 0.35 * sens,
       minDist: r0 * 1.35,
+      bonus: presetMode && !maskWeak ? (opt.bonus != null ? opt.bonus : 0.12) : 0,
+      byScore: opt.byScore != null ? !!opt.byScore : !!presetMode,
       filter
     });
 
-    const hsv = toHSV(data, n);
-    const diskStat = (cx, cy, rr) => statDisk(mask, hsv.H, w, h, cx, cy, rr);
-    circles.forEach(c => { const s0 = diskStat(c.x, c.y, c.r * 0.8); c.hue = s0.hue; c.cover = s0.cover; });
+    const diskStat = (cx, cy, R, dr) => statDisk(mask, built.H, w, h, cx, cy, R, dr, !!presetMode);
+    circles.forEach(c => { const s0 = diskStat(c.x, c.y, c.r, 0.8); c.hue = s0.hue; c.cover = s0.cover; });
 
     if (circles.length >= 8) {
       circles = dropHueOutliers(circles);
@@ -585,10 +1041,16 @@
       let d = spacing(circles, r0);
       circles = dropLoners(circles, d);
       if (opt.fill !== false) {
+        const base = circles.length;
+        let filled = 0;
         for (let pass = 0; pass < 6; pass++) {
           d = spacing(circles, r0);
-          const add = fillGaps(circles, d, r0, E, rmin, rmax, diskStat);
+          let add = fillGaps(circles, d, r0, E, rmin, rmax, diskStat, !!presetMode && !maskWeak);
+          // pipa yang masuk ke dalam selalu minoritas; batasi tambahan supaya tidak meledak
+          const room = presetMode ? Math.max(3, Math.round(base * 0.3)) - filled : Infinity;
+          if (add.length > room) add = add.slice(0, Math.max(0, room));
           if (!add.length) break;
+          filled += add.length;
           circles = circles.concat(add);
         }
       }
@@ -600,9 +1062,10 @@
 
     return {
       circles: circles.map(c => ({ x: c.x, y: c.y, r: c.r, fill: !!c.fill })),
-      radius: r0, mask
+      radius: r0, mask,
+      light: built.info ? built.info.wb : null      // pengali kanal hasil koreksi warna cahaya
     };
   }
 
-  global.PipaDetector = { detect, colorMask, sampleColor, rgbToHsv };
+  global.PipaDetector = { detect, colorMask, sampleColor, rgbToHsv, PRESETS, PRESET_IDS, _maskPresets: maskPresets, _stretch: stretch };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -6,19 +6,38 @@
   const el = {
     empty: $('#empty'), stage: $('#stage'), cv: $('#cv'), busy: $('#busy'),
     inCam: $('#inCam'), inGal: $('#inGal'), btnCam: $('#btnCam'), btnGal: $('#btnGal'), btnNew: $('#btnNew'),
-    panel: $('#panel'), colorBox: $('#colorBox'), chips: $('#chips'),
+    panel: $('#panel'), colorBox: $('#colorBox'), chips: $('#chips'), swatches: $('#swatches'),
     tools: Array.from(document.querySelectorAll('.tool[data-tool]')), btnMask: $('#btnMask'), hint: $('#hint'),
     btnUndo: $('#btnUndo'), btnClearArea: $('#btnClearArea'), btnZoomIn: $('#btnZoomIn'), btnZoomOut: $('#btnZoomOut'),
     btnRun: $('#btnRun'), msg: $('#msg'), count: $('#count'), detail: $('#detail'),
     note: $('#note'), btnSave: $('#btnSave'), btnPng: $('#btnPng'),
     autoSize: $('#autoSize'), sizeBox: $('#sizeBox'), size: $('#size'), sizeOut: $('#sizeOut'),
     sens: $('#sens'), sensOut: $('#sensOut'), res: $('#res'),
-    hist: $('#hist'), histList: $('#histList'), btnCsv: $('#btnCsv'), btnClear: $('#btnClear')
+    hist: $('#hist'), histList: $('#histList'), btnCsv: $('#btnCsv'), btnClear: $('#btnClear'),
+    kinds: Array.from(document.querySelectorAll('input[name="kind"]')), mlStatus: $('#mlStatus'),
+    toolsBox: $('.tools'), mlAdv: $('#mlAdv'), mlTiles: $('#mlTiles'), mlDev: $('#mlDev'), autoSizeRow: $('#autoSizeRow')
   };
 
+  const KIND_KEY = 'hitung-pipa-jenis';
+  const COLOR_KEY = 'hitung-pipa-warna';
+  // pilihan warna terakhir diingat (tumpukan di gudang biasanya warnanya itu-itu saja)
+  function savedColor() {
+    try {
+      const v = JSON.parse(localStorage.getItem(COLOR_KEY)) || {};
+      const ids = (v.presets || []).filter((k) => PipaDetector.PRESETS[k]);
+      return { mode: ['preset', 'auto', 'samples'].indexOf(v.mode) >= 0 ? v.mode : 'preset', presets: ids };
+    } catch (e) { return { mode: 'preset', presets: [] }; }
+  }
+  function saveColor() {
+    try { localStorage.setItem(COLOR_KEY, JSON.stringify({ mode: st.colorMode === 'samples' ? 'preset' : st.colorMode, presets: st.presets })); } catch (e) { /* abaikan */ }
+  }
+  const color0 = savedColor();
+  function savedKind() { try { return localStorage.getItem(KIND_KEY) === 'bare' ? 'bare' : 'coated'; } catch (e) { return 'coated'; } }
+
   const st = {
+    kind: savedKind(),            // 'coated' = berpelindung (algoritma klasik), 'bare' = polos (model ML)
     src: null, srcUrl: null, work: null, w: 0, h: 0,
-    colorMode: 'auto', samples: [],
+    colorMode: color0.mode, presets: color0.presets, samples: [],
     roi: null, tool: null,
     auto: [], removed: new Set(), added: [], radius: null, counted: false,
     showMask: false, maskCanvas: null, busy: false,
@@ -31,6 +50,7 @@
     add: 'Ketuk di foto tempat pipa yang terlewat.',
     del: 'Ketuk lingkaran yang salah untuk menghapusnya.',
     pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
+    preset: 'Ketuk warna pelindung yang ada di tumpukan. Boleh lebih dari satu.',
     idle: 'Cubit foto dengan dua jari, atau pakai tombol +, untuk memperbesar.'
   };
 
@@ -56,6 +76,7 @@
     buildWork();
     el.empty.hidden = true; el.stage.hidden = false; el.panel.hidden = false; el.hist.hidden = false;
     refreshUI(); render();
+    if (st.kind === 'bare') prepareML().catch(() => {});
     el.stage.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
@@ -83,7 +104,7 @@
     const ctx = el.cv.getContext('2d');
     ctx.drawImage(st.work, 0, 0);
 
-    if (st.showMask) {
+    if (st.showMask && st.kind === 'coated') {
       const mc = getMaskCanvas();
       if (mc) ctx.drawImage(mc, 0, 0);
     }
@@ -143,13 +164,17 @@
     st.maskCanvas = c;
     return c;
   }
-  function maskKey() { return st.colorMode + '|' + st.samples.map(s => s.h.toFixed(0) + s.s.toFixed(2)).join(',') + '|' + st.w; }
+  function maskKey() {
+    return st.colorMode + '|' + st.presets.join(',') + '|' + st.samples.map(s => s.h.toFixed(0) + s.s.toFixed(2)).join(',') +
+      '|' + st.w + '|' + (st.colorMode === 'preset' && st.roi ? [st.roi.x, st.roi.y, st.roi.w, st.roi.h].map(Math.round).join(',') : '');
+  }
 
   /* ---------- hitung ---------- */
 
   function detectOptions() {
     return {
       colorMode: st.colorMode,
+      presets: st.presets,
       samples: st.samples,
       roi: st.roi,
       radius: el.autoSize.checked ? null : (+el.size.value / 100) * st.w,
@@ -159,8 +184,13 @@
 
   async function run() {
     if (!st.work || st.busy) return;
+    if (st.kind === 'bare') return runML();
     if (st.colorMode === 'samples' && !st.samples.length) {
       showMsg('Ketuk satu pelindung di foto dulu untuk mengambil warnanya, atau pilih warna Otomatis.');
+      return;
+    }
+    if (st.colorMode === 'preset' && !st.presets.length) {
+      showMsg('Pilih dulu warna pelindung yang ada di tumpukan (boleh lebih dari satu), atau pakai Otomatis.');
       return;
     }
     hideMsg(); setBusy(true);
@@ -174,7 +204,14 @@
       } else {
         st.auto = res.circles; st.removed = new Set(); st.added = []; st.undo = [];
         st.radius = res.radius; st.counted = true; st.ms = performance.now() - t0;
-        if (!res.circles.length) showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas atau pilih warna pelindung dari foto.');
+        // koreksi warna cahaya (sore, lampu kuning/putih) diberi tahu supaya hasilnya bisa dipahami
+        const L = res.light;
+        st.lightFixed = !!L && Math.max(Math.abs(Math.log(L.r / L.g)), Math.abs(Math.log(L.b / L.g))) > 0.15;
+        if (!res.circles.length) {
+          showMsg(st.colorMode === 'preset'
+            ? 'Tidak ada pipa yang terdeteksi. Pastikan warna yang dipilih sesuai, naikkan sensitivitas, atau ambil warna dari foto.'
+            : 'Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas atau pilih warna pelindung dari foto.');
+        }
       }
     } catch (e) {
       showMsg('Perhitungan gagal. Coba turunkan ketelitian foto di Pengaturan lanjutan.');
@@ -189,6 +226,103 @@
     el.btnRun.textContent = b ? 'Menghitung' : (st.counted ? 'Hitung ulang' : 'Hitung pipa');
   }
 
+  /* ---------- pipa polos: model machine learning di HP ---------- */
+
+  // sensitivitas 0..100% -> ambang keyakinan model (50% = 0,25 seperti bawaan YOLO)
+  function mlConf() { return Math.max(0.03, 0.5 * (1 - +el.sens.value / 100)); }
+
+  function backendLabel(i) {
+    if (!i) return '';
+    if (i.backend === 'webgpu') return 'GPU HP';
+    return i.threads > 1 ? 'CPU HP, ' + i.threads + ' inti' : 'CPU HP';
+  }
+
+  function mlErrorText(e) {
+    const c = e && e.code;
+    if (c === 'missing') return 'Model pipa polos belum dipasang. Taruh berkas pipa.onnx di folder model (lihat model/README.md), lalu buka ulang halaman ini.';
+    if (c === 'offline') return 'Model belum tersimpan di HP ini dan tidak ada sinyal. Buka halaman ini sekali dengan sinyal supaya model ikut tersimpan.';
+    if (c === 'session' || c === 'runtime') return 'Model tidak bisa dijalankan di HP ini. Coba pilih Prosesor: CPU HP saja di Pengaturan lanjutan.';
+    return 'Perhitungan gagal. Coba pakai potongan foto Utuh atau Prosesor: CPU HP saja di Pengaturan lanjutan.';
+  }
+
+  function mlShortError(e) {
+    const c = e && e.code;
+    if (c === 'missing') return 'Model pipa polos belum dipasang di situs ini.';
+    if (c === 'offline') return 'Model belum tersimpan di HP ini. Perlu sinyal sekali untuk mengunduhnya.';
+    if (c === 'session' || c === 'runtime') return 'Model tidak bisa dijalankan di HP ini.';
+    return 'Model gagal dimuat.';
+  }
+
+  function setMlStatus(text, kind) {
+    el.mlStatus.textContent = text;
+    el.mlStatus.className = 'mlstatus' + (kind ? ' ' + kind : '');
+    el.mlStatus.hidden = !text || st.kind !== 'bare';
+  }
+
+  // muat model di latar belakang begitu mode polos dipilih, supaya Hitung pipa langsung jalan
+  let mlPrep = null;
+  function prepareML() {
+    const dev = el.mlDev.value;
+    if (PipaML.loaded && PipaML.info.want === dev) { mlReady(); return Promise.resolve(PipaML.info); }
+    if (mlPrep && mlPrep.dev === dev) return mlPrep.p;
+    setMlStatus('Menyiapkan model');
+    const p = PipaML.load({
+      device: dev,
+      onProgress: (f) => setMlStatus('Mengunduh model ' + Math.round(f * 100) + '%')
+    }).then((i) => { mlReady(); return i; }, (e) => { setMlStatus(mlShortError(e), 'bad'); throw e; })
+      .finally(() => { if (mlPrep && mlPrep.p === p) mlPrep = null; });
+    mlPrep = { dev, p };
+    return p;
+  }
+  function mlReady() {
+    const i = PipaML.info;
+    setMlStatus('Model siap, berjalan di ' + backendLabel(i) + '. Foto tidak dikirim ke mana pun.', 'ok');
+  }
+
+  async function runML() {
+    hideMsg(); setBusy(true);
+    try {
+      if (!PipaML.loaded || PipaML.info.want !== el.mlDev.value) {
+        el.btnRun.textContent = 'Memuat model';
+        await prepareML();
+      }
+      const k = st.src.naturalWidth / st.w;            // koordinat tampilan -> piksel foto asli
+      const roi = st.roi ? { x: st.roi.x * k, y: st.roi.y * k, w: st.roi.w * k, h: st.roi.h * k } : null;
+      const tiles = +el.mlTiles.value;
+      el.btnRun.textContent = 'Menghitung';
+      const res = await PipaML.detect(st.src, {
+        conf: mlConf(), iou: 0.5, tiles, roi,
+        onTile: (i, n) => { if (n > 1) el.btnRun.textContent = 'Menghitung ' + i + '/' + n; }
+      });
+      st.auto = res.boxes.map((b) => ({
+        x: (b.x1 + b.x2) / 2 / k, y: (b.y1 + b.y2) / 2 / k,
+        r: ((b.x2 - b.x1) + (b.y2 - b.y1)) / 4 / k, score: b.score
+      }));
+      st.removed = new Set(); st.added = []; st.undo = [];
+      const rs = st.auto.map((c) => c.r).sort((a, b) => a - b);
+      st.radius = rs.length ? rs[rs.length >> 1] : null;
+      st.counted = true; st.ms = res.ms; st.mlUsed = backendLabel(PipaML.info);
+      if (!st.auto.length) {
+        showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas, atau pilih potongan foto 2 × 2 bila pipanya kecil.');
+      }
+    } catch (e) {
+      showMsg(mlErrorText(e));
+    }
+    setBusy(false); updateTally(); refreshUI(); render();
+  }
+
+  function setKind(k) {
+    if (k === st.kind) return;
+    st.kind = k;
+    try { localStorage.setItem(KIND_KEY, k); } catch (e) { /* abaikan */ }
+    el.kinds.forEach((r) => { r.checked = r.value === k; });
+    hideMsg(); resetResults(false); st.tool = null;
+    refreshUI(); render();
+    if (k === 'bare' && st.work) prepareML().catch(() => {});
+  }
+  el.kinds.forEach((r) => r.addEventListener('change', () => { if (r.checked) setKind(r.value); }));
+  el.mlDev.addEventListener('change', () => { if (st.kind === 'bare' && st.work) prepareML().catch(() => {}); });
+
   function total() { return st.auto.length - st.removed.size + st.added.length; }
 
   function updateTally() {
@@ -198,7 +332,12 @@
     const parts = [st.auto.length + ' terdeteksi' + (dalam ? ' (' + dalam + ' masuk ke dalam)' : '')];
     if (st.added.length) parts.push('+' + st.added.length + ' ditambah');
     if (st.removed.size) parts.push('−' + st.removed.size + ' dihapus');
-    el.detail.textContent = parts.join(', ');
+    let txt = parts.join(', ');
+    if (st.kind === 'coated' && st.lightFixed) txt += '. Warna cahaya dikoreksi';
+    if (st.kind === 'bare' && st.mlUsed && st.ms != null) {
+      txt += '. ' + (st.ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' detik di ' + st.mlUsed;
+    }
+    el.detail.textContent = txt;
     el.btnRun.textContent = 'Hitung ulang';
   }
 
@@ -358,7 +497,7 @@
     const p = toCanvas(ev);
     if (st.tool === 'add') addCircle(p);
     else if (st.tool === 'del') delCircle(p);
-    else if (st.colorMode === 'samples' && !st.tool) pickColor(p);
+    else if (st.colorMode === 'samples' && !st.tool && st.kind === 'coated') pickColor(p);
   }
   el.cv.addEventListener('pointerup', (ev) => endPointer(ev, false));
   el.cv.addEventListener('pointercancel', (ev) => endPointer(ev, true));
@@ -414,6 +553,27 @@
     renderChips(); render();
   }
 
+  /* tombol warna bawaan, dibuat dari daftar warna di detector.js */
+  function buildSwatches() {
+    const P = PipaDetector.PRESETS;
+    el.swatches.innerHTML = '';
+    PipaDetector.PRESET_IDS.forEach((id) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'sw'; b.dataset.c = id;
+      const dot = document.createElement('i');
+      dot.style.background = 'rgb(' + P[id].rgb.join(',') + ')';
+      const t = document.createElement('span'); t.textContent = P[id].nama;
+      b.append(dot, t);
+      b.addEventListener('click', () => {
+        const i = st.presets.indexOf(id);
+        if (i >= 0) st.presets.splice(i, 1); else st.presets.push(id);
+        st.presets.sort((a, c) => PipaDetector.PRESET_IDS.indexOf(a) - PipaDetector.PRESET_IDS.indexOf(c));
+        st.maskCanvas = null; saveColor(); hideMsg(); refreshUI(); render();
+      });
+      el.swatches.appendChild(b);
+    });
+  }
+
   function renderChips() {
     el.chips.innerHTML = '';
     el.chips.hidden = !(st.colorMode === 'samples' && st.samples.length);
@@ -430,25 +590,39 @@
   /* ---------- kontrol ---------- */
 
   function refreshUI() {
-    el.sizeBox.hidden = el.autoSize.checked;
+    const bare = st.kind === 'bare';
+    el.colorBox.hidden = bare;
+    el.btnMask.hidden = bare;
+    el.autoSizeRow.hidden = bare;
+    el.sizeBox.hidden = bare || el.autoSize.checked;
+    el.mlAdv.hidden = !bare;
+    el.toolsBox.classList.toggle('three', bare);
+    el.mlStatus.hidden = !bare || !el.mlStatus.textContent;
     el.sizeOut.textContent = (+el.size.value).toFixed(1) + '% lebar foto';
     el.sensOut.textContent = el.sens.value + '%';
     el.tools.forEach((b) => b.setAttribute('aria-pressed', String(st.tool === b.dataset.tool)));
-    const pick = st.colorMode === 'samples' && !st.tool;
+    el.swatches.hidden = st.colorMode !== 'preset';
+    el.swatches.querySelectorAll('.sw').forEach((b) => b.setAttribute('aria-pressed', String(st.presets.indexOf(b.dataset.c) >= 0)));
+    const pick = st.colorMode === 'samples' && !st.tool && !bare;
     el.cv.className = [
       st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' ? 'delmode' : pick ? 'pick' : st.z.s > 1 ? 'pan' : '',
       (st.tool === 'area' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
     ].join(' ').trim();
+    const needColor = !bare && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = st.tool === 'area' ? (st.roi ? HINTS.areaEdit : HINTS.area)
-      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : st.work ? HINTS.idle : '';
+      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.work ? HINTS.idle : '';
     el.btnUndo.hidden = !st.undo.length;
     el.btnClearArea.hidden = !st.roi;
     renderChips();
   }
 
-  document.querySelectorAll('input[name="color"]').forEach((r) => r.addEventListener('change', () => {
-    st.colorMode = r.value; st.maskCanvas = null; refreshUI(); render();
-  }));
+  document.querySelectorAll('input[name="color"]').forEach((r) => {
+    r.checked = r.value === st.colorMode;
+    r.addEventListener('change', () => {
+      st.colorMode = r.value; st.maskCanvas = null; saveColor(); hideMsg(); refreshUI(); render();
+    });
+  });
+  buildSwatches();
   el.tools.forEach((b) => b.addEventListener('click', () => {
     st.tool = st.tool === b.dataset.tool ? null : b.dataset.tool; refreshUI(); render();
   }));
@@ -485,7 +659,8 @@
     a.slice().reverse().forEach((h) => {
       const li = document.createElement('li');
       const n = document.createElement('span'); n.className = 'n'; n.textContent = h.n;
-      const t = document.createElement('span'); t.className = 't'; t.textContent = h.note || 'Tanpa catatan';
+      const t = document.createElement('span'); t.className = 't';
+      t.textContent = (h.k === 'bare' ? 'Polos. ' : h.k === 'coated' ? 'Berpelindung. ' : '') + (h.note || 'Tanpa catatan');
       const m = document.createElement('span'); m.className = 'm';
       m.textContent = new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
       li.append(n, t, m); el.histList.appendChild(li);
@@ -498,7 +673,7 @@
     if (!st.counted) { showMsg('Hitung pipa dulu, lalu simpan hasilnya.'); return; }
     hideMsg();
     const a = loadHist();
-    a.push({ t: Date.now(), n: total(), note: el.note.value.trim() });
+    a.push({ t: Date.now(), n: total(), note: el.note.value.trim(), k: st.kind });
     if (a.length > 200) a.shift();
     if (!storeHist(a)) showMsg('Riwayat tidak bisa disimpan di browser ini. Unduh gambar hasilnya sebagai catatan.');
     else { el.btnSave.textContent = 'Tersimpan'; setTimeout(() => { el.btnSave.textContent = 'Simpan hasil'; }, 1400); }
@@ -507,8 +682,9 @@
 
   el.btnCsv.addEventListener('click', () => {
     const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
-    const rows = [['waktu', 'jumlah', 'catatan'].join(',')].concat(loadHist().map((h) =>
-      [q(new Date(h.t).toISOString()), h.n, q(h.note || '')].join(',')));
+    const jenis = (k) => k === 'bare' ? 'polos' : k === 'coated' ? 'berpelindung' : '';
+    const rows = [['waktu', 'jumlah', 'jenis', 'catatan'].join(',')].concat(loadHist().map((h) =>
+      [q(new Date(h.t).toISOString()), h.n, jenis(h.k), q(h.note || '')].join(',')));
     download(new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv;charset=utf-8' }), 'riwayat-hitung-pipa.csv');
   });
   el.btnClear.addEventListener('click', () => {
@@ -606,9 +782,10 @@
 
   /* ---------- mulai ---------- */
 
+  el.kinds.forEach((r) => { r.checked = r.value === st.kind; });
   refreshUI(); renderHist(); el.hist.hidden = false;
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.__hitungPipa = { st, run, total, setZoom }; // untuk pengujian
+  window.__hitungPipa = { st, run, total, setZoom, setKind, prepareML }; // untuk pengujian
 })();

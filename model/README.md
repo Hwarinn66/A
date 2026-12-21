@@ -1,0 +1,69 @@
+# Model pipa polos
+
+Folder ini tempat model machine learning untuk mode **Polos** (pipa tanpa pelindung).
+Situs mencari berkas **`model/pipa.onnx`**. Selama berkas itu belum ada, mode Polos
+menampilkan pesan "Model pipa polos belum dipasang", dan mode Berpelindung tetap jalan seperti biasa.
+
+Model dijalankan di HP pengguna (GPU HP lewat WebGPU, atau CPU HP lewat WebAssembly).
+Tidak ada server, dan foto tidak dikirim ke mana pun.
+
+## Langkah singkat
+
+1. Latih model deteksi Ultralytics (YOLO11, YOLO26, atau YOLOv8) dengan dataset pipa.
+2. Ekspor ke ONNX:
+
+   ```bash
+   yolo export model=runs/detect/train/weights/best.pt format=onnx imgsz=640 max_det=1000
+   ```
+
+3. Ganti nama `best.onnx` menjadi **`pipa.onnx`**, lalu unggah ke folder `model/` di repository ini.
+4. Naikkan angka `VERSI` di `sw.js` (mis. `hitung-pipa-v8` menjadi `hitung-pipa-v9`), lalu unggah juga.
+5. Buka situs di HP, pilih **Polos**. Tulisan "Model siap, berjalan di GPU HP" atau "CPU HP" berarti model sudah terpasang.
+
+Tidak perlu mengubah kode. Nama kelas dan ukuran masukan (`imgsz`) dibaca langsung dari berkas ONNX.
+
+## Contoh di Google Colab
+
+```python
+!pip install ultralytics
+
+from ultralytics import YOLO
+
+# yolo11n / yolo26n paling ringan untuk HP. Versi "s" lebih teliti tapi lebih lambat.
+model = YOLO('yolo11n.pt')
+model.train(data='/content/pipa-dataset/data.yaml', imgsz=640, epochs=100, batch=16)
+
+# ekspor model terbaik
+best = YOLO('/content/runs/detect/train/weights/best.pt')
+best.export(format='onnx', imgsz=640, max_det=1000)
+# hasil: /content/runs/detect/train/weights/best.onnx  -> ganti nama jadi pipa.onnx
+```
+
+## Hal yang perlu diperhatikan
+
+- **`imgsz` harus sama dengan saat melatih.** Kalau melatih dengan `imgsz=1280`, ekspor juga dengan `imgsz=1280` (lebih teliti untuk pipa kecil, tapi kira-kira 4 kali lebih lambat di HP).
+- **`max_det=1000`** penting untuk YOLO26, karena model YOLO26 berhenti di jumlah deteksi ini. Tumpukan berisi ratusan pipa bisa terpotong kalau dibiarkan 300.
+- Jangan pakai `half=True` atau `int8=True`. Biarkan `dynamic` dan `nms` bawaan.
+- Ukuran berkas: model `n` sekitar 10 MB, model `s` sekitar 36 MB. Unggah lewat halaman GitHub hanya bisa sampai 25 MB per berkas. Berkas yang lebih besar diunggah dengan `git push` atau GitHub Desktop.
+- Model diunduh sekali ke HP saat mode Polos pertama kali dipakai, lalu tersimpan untuk dipakai tanpa sinyal. Kalau `pipa.onnx` diganti, HP mengambil versi baru begitu ada sinyal.
+
+## Format yang dikenali
+
+| Model | Bentuk keluaran |
+|---|---|
+| YOLOv8, YOLO11, YOLO26 (ekspor biasa) | `[1, 4 + jumlah kelas, N]` |
+| YOLO26 end-to-end, atau ekspor `nms=True` | `[1, N, 6]` |
+| YOLOv5 | `[1, N, 5 + jumlah kelas]` |
+
+Semua kelas dihitung sebagai pipa. Kalau model punya lebih dari satu kelas dan hanya sebagian yang ingin dihitung,
+isi `classes` saat memanggil `PipaML.detect` di `app.js`.
+
+Nama berkas model bisa diganti di bagian atas `ml.js` (`CFG.model`).
+
+## Pengaturan di situs (mode Polos)
+
+Di **Pengaturan lanjutan**:
+
+- **Sensitivitas**: 50% sama dengan ambang keyakinan 0,25 (bawaan YOLO). Naikkan bila ada pipa yang terlewat, turunkan bila ada deteksi palsu.
+- **Potongan foto**: *Utuh* paling cepat dan cocok bila model dilatih dari foto tumpukan utuh. *2 × 2* atau *3 × 3* memotong foto menjadi beberapa bagian yang saling tumpang-tindih, sehingga pipa kecil terlihat lebih besar oleh model. Pakai hanya untuk tumpukan berisi sangat banyak pipa kecil; benda besar bisa terpecah.
+- **Prosesor**: *Otomatis* memakai GPU HP bila browser mendukung WebGPU, dan CPU HP bila tidak. Pilih *CPU HP saja* bila hasil di GPU terasa aneh atau lambat.

@@ -8,7 +8,10 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 |---|---|
 | `index.html`, `style.css` | Halaman dan tampilan |
 | `app.js` | Antarmuka: foto, pilih warna, batasi area, tambah/hapus pipa, riwayat |
-| `detector.js` | Algoritma deteksi (JavaScript murni, tanpa library) |
+| `detector.js` | Algoritma deteksi pipa berpelindung (JavaScript murni, tanpa library) |
+| `ml.js` | Deteksi pipa polos dengan model machine learning, dijalankan di GPU atau CPU HP |
+| `model/` | Tempat model `pipa.onnx` (lihat `model/README.md`) |
+| `vendor/ort/` | ONNX Runtime Web, mesin yang menjalankan model di browser HP |
 | `sw.js`, `manifest.webmanifest`, `icon-*.png` | Agar bisa dipasang di layar utama dan dipakai tanpa sinyal |
 
 ## Memasang di GitHub Pages
@@ -25,17 +28,59 @@ Agar muncul sebagai aplikasi: di Chrome Android pilih menu **Tambahkan ke layar 
 
 Ubah angka `VERSI` di `sw.js` setiap kali ada berkas yang berubah, supaya salinan untuk pemakaian tanpa sinyal ikut diperbarui. Selama ada sinyal, HP selalu mengambil versi terbaru dari GitHub.
 
+Berkas di `vendor/` dan `model/` disimpan terpisah dan tidak ikut terhapus saat `VERSI` naik, jadi HP tidak perlu mengunduh ulang model setiap kali situs diperbarui.
+
+Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB, mendekati batas unggah lewat halaman GitHub (25 MB). Kalau unggahan lewat halaman ditolak, pakai `git push` atau GitHub Desktop.
+
 ## Cara memakai
 
 1. Ambil foto tumpukan dari depan, tegak lurus ke ujung pipa.
-2. Situs ini khusus pipa **berpelindung** (ujung pipa bertutup warna).
-3. Biarkan warna **Otomatis**. Kalau latar punya benda berwarna lain (rumput, palang kuning), pakai **Batasi area** atau pilih **Pilih dari foto** lalu ketuk satu pelindung.
+2. Pilih **Jenis pipa**: **Berpelindung** (ujung pipa bertutup warna) atau **Polos** (tanpa pelindung, memakai model machine learning). Pilihan ini diingat untuk kunjungan berikutnya.
+3. Untuk pipa berpelindung, pilih **Warna pelindung**:
+   - **Pilih warna** (bawaan): ketuk warna pelindung yang ada di tumpukan, yaitu **Oranye**, **Kuning**, **Hijau**, **Biru**, **Ungu**, atau **Hitam/coklat**. Boleh lebih dari satu untuk tumpukan campuran. Pilihan ini diingat.
+   - **Otomatis**: semua benda berwarna jenuh dianggap pelindung (cara lama, tidak berubah).
+   - **Dari foto**: ketuk satu pelindung di foto untuk mengambil warnanya, untuk warna di luar keenam warna tadi.
+   - Kalau latar punya benda berwarna sama (palang kuning, lantai merah), pakai **Batasi area**.
    - **Batasi area**: seret di foto untuk membuat kotak. Kotak bisa digeser dari bagian dalamnya, dan ukurannya diubah dari sudut atau sisinya. Hasil dihitung ulang otomatis setiap kotak berubah. **Hapus area** mengembalikan hitungan ke seluruh foto.
    - Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
 4. Ketuk **Hitung pipa**.
 5. Periksa lingkaran di foto. Garis penuh berarti pipa terdeteksi dari tepinya. Garis putus-putus berarti pipa yang masuk ke dalam, ditemukan dari celah di antara pipa lain. Pipa yang terpotong tepi foto tetap dihitung bila kira-kira separuhnya masuk foto.
 6. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah ketuk bisa dibatalkan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**.
 
-## Yang belum ada
+## Warna pelindung dan kondisi cahaya
 
-- Pipa polos (tanpa pelindung). Rencananya memakai model machine learning (YOLO kecil, dijalankan di HP), jadi deteksi klasik untuk pipa polos sudah dihapus dari situs ini.
+Keenam warna bawaan diukur dari foto pelindung asli di gudang. Supaya tetap terbaca di kondisi yang berbeda,
+mode **Pilih warna** melakukan tiga hal di HP sebelum menghitung:
+
+1. **Koreksi warna cahaya.** Cahaya sore, lampu kuning, atau lampu putih kebiruan menggeser warna (ungu jadi kemerahan, biru jadi kecoklatan). Situs mencari koreksi yang membuat pelindung paling cocok dengan warna yang dipilih. Koreksi hanya dipakai bila jelas lebih baik daripada foto apa adanya, jadi foto normal tidak diubah, dan kertas/beton tidak ikut "diwarnai". Bila koreksi dipakai, tertulis *Warna cahaya dikoreksi* di bawah angka hasil.
+2. **Kalibrasi per foto.** Rona dan batas saturasi tiap warna disesuaikan dengan foto (di dalam area hitung bila dibatasi), sehingga foto berembun, pucat, gelap, atau terlalu jenuh tetap terbaca. Piksel yang sangat gelap diberi syarat warna lebih ketat karena warnanya tidak stabil (derau kamera).
+3. **Pelindung berlubang.** Pelindung yang tengahnya terbuka (memperlihatkan bagian dalam pipa) dinilai dari cincin warnanya, dan jari-jari pipa tidak terkunci ke lubangnya.
+
+**Lihat warna** menampilkan bagian foto yang dianggap pelindung, berguna untuk memeriksa pilihan warna.
+
+Hasil uji (5 foto pelindung asli + 1 oranye buatan, masing-masing diberi 17 kondisi: gelap, sangat gelap, sore, senja, lampu kuning, lampu putih, embun, embun tebal, lensa berembun, terlalu jenuh, kontras tinggi, terlalu terang, bayangan, pucat, kamera HP murah, sore berembun):
+
+| | Pilih warna | Otomatis (lama) |
+|---|---|---|
+| Ketepatan warna pelindung (F1, rata-rata) | 94,5% | 82,3% |
+| Hitungan tumpukan uji 142 pipa, rata-rata meleset | 9 pipa | 32 pipa |
+| Hitungan dalam batas ±2% | 123 dari 204 foto | 54 dari 204 foto |
+
+Yang masih lemah:
+
+- **Hitam/coklat** hampir abu-abu, jadi warnanya tidak bisa membedakan pelindung dari baja, beton, atau celah gelap. Pada warna ini hitungan lebih banyak bergantung pada bentuk lingkaran; pakai **Batasi area** dan periksa hasilnya.
+- Foto yang **buram** (lensa berembun atau goyang) membuat tepi pelindung hilang. Lap lensa dan ambil ulang.
+- Foto terlalu terang atau kontras tinggi masih bisa kurang beberapa pipa; tambahkan dengan **Tambah pipa**.
+
+## Pipa polos (machine learning)
+
+Mode **Polos** memakai model YOLO berformat ONNX yang dijalankan di HP pengguna:
+
+- **GPU HP** lewat WebGPU bila browser mendukung (Chrome Android versi baru, Safari iOS 26).
+- **CPU HP** lewat WebAssembly bila tidak. `sw.js` menambahkan header isolasi supaya CPU boleh memakai beberapa inti sekaligus (berlaku mulai kunjungan kedua).
+
+Status model tampil di bawah pilihan jenis pipa, dan waktu hitung serta prosesor yang dipakai tampil di bawah angka hasil.
+Area hitung, tambah/hapus pipa, simpan hasil, dan unduh gambar bekerja sama seperti mode berpelindung.
+
+Model belum disertakan. Cara melatih, mengekspor, dan memasangnya ada di [`model/README.md`](model/README.md):
+cukup taruh `pipa.onnx` di folder `model/`, tanpa mengubah kode.
