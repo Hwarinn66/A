@@ -349,6 +349,13 @@
       return cx >= roi.x && cx <= roi.x + roi.w && cy >= roi.y && cy <= roi.y + roi.h;
     });
     all.forEach((b) => { delete b.t; });
+    // Pipa dalam satu tumpukan ukurannya hampir sama. Kotak yang jauh lebih besar (tanah,
+    // palang, latar) atau jauh lebih kecil (celah antarpipa) dari ukuran umum dibuang.
+    if (all.length >= 5 && opt.sizeFilter !== false) {
+      const sz = all.map((b) => Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1))).sort((p, q) => p - q);
+      const med = sz[sz.length >> 1];
+      all = all.filter((b) => { const v = Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1)); return v >= 0.5 * med && v <= 1.8 * med; });
+    }
     return { boxes: all, ms: performance.now() - t0, tiles: tiles.length };
   }
 

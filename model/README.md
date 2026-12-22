@@ -1,8 +1,18 @@
-# Model pipa polos
+# Model pipa
 
-Folder ini tempat model machine learning untuk mode **Polos** (pipa tanpa pelindung).
-Situs mencari berkas **`model/pipa.onnx`**. Selama berkas itu belum ada, mode Polos
-menampilkan pesan "Model pipa polos belum dipasang", dan mode Berpelindung tetap jalan seperti biasa.
+Folder ini berisi model machine learning untuk mode **Polos** dan **Berpelindung, cara Model ML**.
+Situs memakai berkas **`model/pipa.onnx`**.
+
+## Model yang terpasang sekarang
+
+- YOLO11n, satu kelas `pipa`, masukan 960 x 960, keluaran `[1, 5, 18900]` (NMS dikerjakan di `ml.js`).
+- Dilatih dari 7 foto: `pipa_oranye_001`-`003` (berpelindung, 411 kotak) dan `pipa_001`-`004` (polos, 1.406 kotak).
+- 120 epoch, augmentasi miring, geser, skala 0,4-1,6, terang-gelap, dan warna.
+- Uji pada foto yang tidak ikut dilatih (model uji dengan 5 foto): berpelindung 140 dari 140, polos 168 dari 170.
+- `ml.js` membuang kotak yang ukurannya di bawah 0,5x atau di atas 1,8x ukuran umum (tanah, palang, celah antarpipa).
+- Model dibuat dengan Ultralytics, yang berlisensi AGPL-3.0.
+
+Untuk melatih ulang dengan data baru, gabungkan foto dan label lama dengan yang baru, lalu ikuti langkah di bawah dengan `imgsz=960`.
 
 Model dijalankan di HP pengguna (GPU HP lewat WebGPU, atau CPU HP lewat WebAssembly).
 Tidak ada server, dan foto tidak dikirim ke mana pun.
@@ -13,7 +23,7 @@ Tidak ada server, dan foto tidak dikirim ke mana pun.
 2. Ekspor ke ONNX:
 
    ```bash
-   yolo export model=runs/detect/train/weights/best.pt format=onnx imgsz=640 max_det=1000
+   yolo export model=runs/detect/train/weights/last.pt format=onnx imgsz=960 max_det=1000
    ```
 
 3. Ganti nama `best.onnx` menjadi **`pipa.onnx`**, lalu unggah ke folder `model/` di repository ini.
@@ -31,11 +41,11 @@ from ultralytics import YOLO
 
 # yolo11n / yolo26n paling ringan untuk HP. Versi "s" lebih teliti tapi lebih lambat.
 model = YOLO('yolo11n.pt')
-model.train(data='/content/pipa-dataset/data.yaml', imgsz=640, epochs=100, batch=16)
+model.train(data='/content/pipa-dataset/data.yaml', imgsz=960, epochs=120, batch=8)
 
 # ekspor model terbaik
 best = YOLO('/content/runs/detect/train/weights/best.pt')
-best.export(format='onnx', imgsz=640, max_det=1000)
+best.export(format='onnx', imgsz=960, max_det=1000)
 # hasil: /content/runs/detect/train/weights/best.onnx  -> ganti nama jadi pipa.onnx
 ```
 
@@ -64,6 +74,6 @@ Nama berkas model bisa diganti di bagian atas `ml.js` (`CFG.model`).
 
 Di **Pengaturan lanjutan**:
 
-- **Sensitivitas**: 50% sama dengan ambang keyakinan 0,25 (bawaan YOLO). Naikkan bila ada pipa yang terlewat, turunkan bila ada deteksi palsu.
+- **Sensitivitas**: 50% sama dengan ambang keyakinan 0,40 (paling pas pada foto uji). Naikkan bila ada pipa yang terlewat, turunkan bila ada deteksi palsu.
 - **Potongan foto**: *Utuh* paling cepat dan cocok bila model dilatih dari foto tumpukan utuh. *2 × 2* atau *3 × 3* memotong foto menjadi beberapa bagian yang saling tumpang-tindih, sehingga pipa kecil terlihat lebih besar oleh model. Pakai hanya untuk tumpukan berisi sangat banyak pipa kecil; benda besar bisa terpecah.
 - **Prosesor**: *Otomatis* memakai GPU HP bila browser mendukung WebGPU, dan CPU HP bila tidak. Pilih *CPU HP saja* bila hasil di GPU terasa aneh atau lambat.

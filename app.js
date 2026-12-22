@@ -15,10 +15,13 @@
     sens: $('#sens'), sensOut: $('#sensOut'), res: $('#res'),
     hist: $('#hist'), histList: $('#histList'), btnCsv: $('#btnCsv'), btnClear: $('#btnClear'),
     kinds: Array.from(document.querySelectorAll('input[name="kind"]')), mlStatus: $('#mlStatus'),
-    toolsBox: $('.tools'), mlAdv: $('#mlAdv'), mlTiles: $('#mlTiles'), mlDev: $('#mlDev'), autoSizeRow: $('#autoSizeRow')
+    toolsBox: $('.tools'), mlAdv: $('#mlAdv'), methodBox: $('#methodBox'),
+    methods: Array.from(document.querySelectorAll('input[name="method"]')), mlTiles: $('#mlTiles'), mlDev: $('#mlDev'), autoSizeRow: $('#autoSizeRow')
   };
 
   const KIND_KEY = 'hitung-pipa-jenis';
+  const METHOD_KEY = 'hitung-pipa-cara';
+  function savedMethod() { try { return localStorage.getItem(METHOD_KEY) === 'warna' ? 'warna' : 'ml'; } catch (e) { return 'ml'; } }
   const COLOR_KEY = 'hitung-pipa-warna';
   // pilihan warna terakhir diingat (tumpukan di gudang biasanya warnanya itu-itu saja)
   function savedColor() {
@@ -35,7 +38,8 @@
   function savedKind() { try { return localStorage.getItem(KIND_KEY) === 'bare' ? 'bare' : 'coated'; } catch (e) { return 'coated'; } }
 
   const st = {
-    kind: savedKind(),            // 'coated' = berpelindung (algoritma klasik), 'bare' = polos (model ML)
+    kind: savedKind(),            // 'coated' = berpelindung, 'bare' = polos
+    method: savedMethod(),        // berpelindung: 'ml' = model ML, 'warna' = algoritma klasik berdasarkan warna
     src: null, srcUrl: null, work: null, w: 0, h: 0,
     colorMode: color0.mode, presets: color0.presets, samples: [],
     roi: null, tool: null,
@@ -76,7 +80,7 @@
     buildWork();
     el.empty.hidden = true; el.stage.hidden = false; el.panel.hidden = false; el.hist.hidden = false;
     refreshUI(); render();
-    if (st.kind === 'bare') prepareML().catch(() => {});
+    if (usesML()) prepareML().catch(() => {});
     el.stage.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }
 
@@ -104,7 +108,7 @@
     const ctx = el.cv.getContext('2d');
     ctx.drawImage(st.work, 0, 0);
 
-    if (st.showMask && st.kind === 'coated') {
+    if (st.showMask && !usesML()) {
       const mc = getMaskCanvas();
       if (mc) ctx.drawImage(mc, 0, 0);
     }
@@ -184,7 +188,7 @@
 
   async function run() {
     if (!st.work || st.busy) return;
-    if (st.kind === 'bare') return runML();
+    if (usesML()) return runML();
     if (st.colorMode === 'samples' && !st.samples.length) {
       showMsg('Ketuk satu pelindung di foto dulu untuk mengambil warnanya, atau pilih warna Otomatis.');
       return;
@@ -234,8 +238,12 @@
 
   /* ---------- pipa polos: model machine learning di HP ---------- */
 
-  // sensitivitas 0..100% -> ambang keyakinan model (50% = 0,25 seperti bawaan YOLO)
-  function mlConf() { return Math.max(0.03, 0.5 * (1 - +el.sens.value / 100)); }
+  // Pipa polos selalu memakai model; pipa berpelindung memakai model kecuali dipilih "Warna"
+  function usesML() { return st.kind === 'bare' || st.method === 'ml'; }
+
+  // sensitivitas 0..100% -> ambang keyakinan model. 50% = 0,40: pada foto uji yang tidak ikut
+  // dilatih, ambang 0,35-0,45 memberi hitungan paling dekat dengan jumlah sebenarnya.
+  function mlConf() { return Math.max(0.05, 0.8 * (1 - +el.sens.value / 100)); }
 
   function backendLabel(i) {
     if (!i) return '';
@@ -245,7 +253,7 @@
 
   function mlErrorText(e) {
     const c = e && e.code;
-    if (c === 'missing') return 'Model pipa polos belum dipasang. Taruh berkas pipa.onnx di folder model (lihat model/README.md), lalu buka ulang halaman ini.';
+    if (c === 'missing') return 'Model belum dipasang. Taruh berkas pipa.onnx di folder model (lihat model/README.md), lalu buka ulang halaman ini.' + (st.kind === 'coated' ? ' Sementara itu pilih Cara hitung: Warna.' : '');
     if (c === 'offline') return 'Model belum tersimpan di HP ini dan tidak ada sinyal. Buka halaman ini sekali dengan sinyal supaya model ikut tersimpan.';
     if (c === 'session' || c === 'runtime') return 'Model tidak bisa dijalankan di HP ini. Coba pilih Prosesor: CPU HP saja di Pengaturan lanjutan.';
     return 'Perhitungan gagal. Coba pakai potongan foto Utuh atau Prosesor: CPU HP saja di Pengaturan lanjutan.';
@@ -253,7 +261,7 @@
 
   function mlShortError(e) {
     const c = e && e.code;
-    if (c === 'missing') return 'Model pipa polos belum dipasang di situs ini.';
+    if (c === 'missing') return 'Model belum dipasang di situs ini.';
     if (c === 'offline') return 'Model belum tersimpan di HP ini. Perlu sinyal sekali untuk mengunduhnya.';
     if (c === 'session' || c === 'runtime') return 'Model tidak bisa dijalankan di HP ini.';
     return 'Model gagal dimuat.';
@@ -262,7 +270,7 @@
   function setMlStatus(text, kind) {
     el.mlStatus.textContent = text;
     el.mlStatus.className = 'mlstatus' + (kind ? ' ' + kind : '');
-    el.mlStatus.hidden = !text || st.kind !== 'bare';
+    el.mlStatus.hidden = !text || !usesML();
   }
 
   // muat model di latar belakang begitu mode polos dipilih, supaya Hitung pipa langsung jalan
@@ -324,10 +332,21 @@
     el.kinds.forEach((r) => { r.checked = r.value === k; });
     hideMsg(); resetResults(false); st.tool = null;
     refreshUI(); render();
-    if (k === 'bare' && st.work) prepareML().catch(() => {});
+    if (usesML() && st.work) prepareML().catch(() => {});
   }
   el.kinds.forEach((r) => r.addEventListener('change', () => { if (r.checked) setKind(r.value); }));
-  el.mlDev.addEventListener('change', () => { if (st.kind === 'bare' && st.work) prepareML().catch(() => {}); });
+  el.mlDev.addEventListener('change', () => { if (usesML() && st.work) prepareML().catch(() => {}); });
+  el.methods.forEach((r) => {
+    r.checked = r.value === st.method;
+    r.addEventListener('change', () => {
+      if (!r.checked || r.value === st.method) return;
+      st.method = r.value;
+      try { localStorage.setItem(METHOD_KEY, st.method); } catch (e) { /* abaikan */ }
+      hideMsg(); resetResults(false); st.tool = null; st.maskCanvas = null;
+      refreshUI(); render();
+      if (usesML() && st.work) prepareML().catch(() => {});
+    });
+  });
 
   function total() { return st.auto.length - st.removed.size + st.added.length; }
 
@@ -339,10 +358,10 @@
     if (st.added.length) parts.push('+' + st.added.length + ' ditambah');
     if (st.removed.size) parts.push('−' + st.removed.size + ' dihapus');
     let txt = parts.join(', ');
-    if (st.kind === 'coated' && st.lightFixed) {
+    if (!usesML() && st.lightFixed) {
       txt += st.lightFixed === 'kuat' ? '. Warna cahaya dikoreksi kuat, pastikan warna yang dipilih benar' : '. Warna cahaya dikoreksi';
     }
-    if (st.kind === 'bare' && st.mlUsed && st.ms != null) {
+    if (usesML() && st.mlUsed && st.ms != null) {
       txt += '. ' + (st.ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' detik di ' + st.mlUsed;
     }
     el.detail.textContent = txt;
@@ -505,7 +524,7 @@
     const p = toCanvas(ev);
     if (st.tool === 'add') addCircle(p);
     else if (st.tool === 'del') delCircle(p);
-    else if (st.colorMode === 'samples' && !st.tool && st.kind === 'coated') pickColor(p);
+    else if (st.colorMode === 'samples' && !st.tool && !usesML()) pickColor(p);
   }
   el.cv.addEventListener('pointerup', (ev) => endPointer(ev, false));
   el.cv.addEventListener('pointercancel', (ev) => endPointer(ev, true));
@@ -566,7 +585,7 @@
      tetap tampil walau tombol warnanya sudah berganti. */
   let colorTimer = 0;
   function colorChanged() {
-    if (!(st.counted || st.recountOnColor) || st.kind !== 'coated') return;
+    if (!(st.counted || st.recountOnColor) || usesML()) return;
     clearTimeout(colorTimer);
     const ready = st.colorMode === 'auto' || (st.colorMode === 'preset' && st.presets.length) || (st.colorMode === 'samples' && st.samples.length);
     if (!ready) {
@@ -615,7 +634,8 @@
   /* ---------- kontrol ---------- */
 
   function refreshUI() {
-    const bare = st.kind === 'bare';
+    const bare = usesML();           // tampilan untuk model ML (pipa polos, atau berpelindung cara Model ML)
+    el.methodBox.hidden = st.kind !== 'coated';
     el.colorBox.hidden = bare;
     el.btnMask.hidden = bare;
     el.autoSizeRow.hidden = bare;
@@ -751,6 +771,7 @@
   // cara menghitung ikut tertulis di gambar, supaya hasil bisa ditelusuri
   function modeLabel() {
     if (st.kind === 'bare') return 'Polos (model ML)';
+    if (st.method === 'ml') return 'Berpelindung (model ML)';
     const nm = (k) => PipaDetector.PRESETS[k].nama.replace('\u200B', '');
     if (st.colorMode === 'preset') return 'Berpelindung, warna ' + st.presets.map(nm).join(' + ');
     if (st.colorMode === 'samples') return 'Berpelindung, warna dari foto';

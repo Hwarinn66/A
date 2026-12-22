@@ -35,7 +35,7 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 ## Cara memakai
 
 1. Ambil foto tumpukan dari depan, tegak lurus ke ujung pipa.
-2. Pilih **Jenis pipa**: **Berpelindung** (ujung pipa bertutup warna) atau **Polos** (tanpa pelindung, memakai model machine learning). Pilihan ini diingat untuk kunjungan berikutnya.
+2. Pilih **Jenis pipa**: **Berpelindung** (ujung pipa bertutup warna) atau **Polos** (tanpa pelindung). Untuk pipa berpelindung pilih juga **Cara hitung**: **Model ML** (bawaan) atau **Warna** (cara klasik di bawah). Pilihan ini diingat untuk kunjungan berikutnya.
 3. Untuk pipa berpelindung, pilih **Warna pelindung**:
    - **Pilih warna** (bawaan): ketuk warna pelindung yang ada di tumpukan, yaitu **Oranye**, **Kuning**, **Hijau**, **Biru**, **Ungu**, atau **Hitam/coklat**. Boleh lebih dari satu untuk tumpukan campuran. Pilihan ini diingat.
    - **Otomatis** (bawaan): semua benda berwarna jenuh dianggap pelindung, ditambah bagian pelindung yang lebih pucat (tersinari langit, berembun) asalkan ronanya sama dan menyambung.
@@ -72,15 +72,22 @@ Yang masih lemah:
 - Foto yang **buram** (lensa berembun atau goyang) membuat tepi pelindung hilang. Lap lensa dan ambil ulang.
 - Foto terlalu terang atau kontras tinggi masih bisa kurang beberapa pipa; tambahkan dengan **Tambah pipa**.
 
-## Pipa polos (machine learning)
+## Model machine learning
 
-Mode **Polos** memakai model YOLO berformat ONNX yang dijalankan di HP pengguna:
+Mode **Polos** dan **Berpelindung, cara Model ML** memakai model YOLO11n (`model/pipa.onnx`) yang dijalankan di HP pengguna:
 
 - **GPU HP** lewat WebGPU bila browser mendukung (Chrome Android versi baru, Safari iOS 26).
 - **CPU HP** lewat WebAssembly bila tidak. `sw.js` menambahkan header isolasi supaya CPU boleh memakai beberapa inti sekaligus (berlaku mulai kunjungan kedua).
 
-Status model tampil di bawah pilihan jenis pipa, dan waktu hitung serta prosesor yang dipakai tampil di bawah angka hasil.
-Area hitung, tambah/hapus pipa, simpan hasil, dan unduh gambar bekerja sama seperti mode berpelindung.
+Model dilatih dari 7 foto tumpukan (3 berpelindung oranye, 4 polos; 1.817 kotak), satu kelas `pipa`, ukuran masukan 960 px.
+Uji jujur sebelum model akhir dilatih: 2 foto disisihkan dan tidak ikut dilatih, lalu dihitung di halaman ini:
 
-Model belum disertakan. Cara melatih, mengekspor, dan memasangnya ada di [`model/README.md`](model/README.md):
-cukup taruh `pipa.onnx` di folder `model/`, tanpa mengubah kode.
+| Foto uji (tidak ikut dilatih) | Jumlah sebenarnya | Model ML |
+|---|---|---|
+| Berpelindung oranye | 140 | 140 |
+| Polos | 170 | 168 |
+
+Sensitivitas 50% sama dengan ambang keyakinan 0,40. Status model tampil di bawah pilihan jenis pipa, dan waktu hitung serta prosesor yang dipakai tampil di bawah angka hasil.
+Area hitung, tambah/hapus pipa, simpan hasil, dan unduh gambar bekerja sama di semua mode.
+
+Batasan model sekarang: datanya baru 7 foto yang diambil lurus dari depan dengan jarak sedang. Foto yang sangat dekat, sangat miring, warna pelindung selain oranye, atau cahaya sore belum pernah dilihat model; untuk itu tambah data dan latih ulang (lihat [`model/README.md`](model/README.md)). Cara **Warna** tetap tersedia sebagai cadangan.
