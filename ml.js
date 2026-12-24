@@ -47,11 +47,14 @@
     } catch (e) { return false; }
   }
 
-  async function getOrt(wantGpu) {
+  async function getOrt(wantGpu, latar) {
     if (!global.ort) {
       // bundel WebGPU juga berisi mesin CPU, jadi cadangannya tetap ada
       bundle = wantGpu ? 'webgpu' : 'wasm';
       await loadScript(CFG.ortDir + 'ort.' + bundle + '.min.js');
+      // di CPU, model dijalankan di latar belakang (Web Worker): halaman tidak macet selama menghitung,
+      // dan video bisa terus dibaca selagi model bekerja
+      if (global.ort) global.ort.env.wasm.proxy = latar && bundle === 'wasm';
     }
     const ort = global.ort;
     if (!ort) throw err('runtime', 'ONNX Runtime tidak termuat');
@@ -136,6 +139,9 @@
     return m.length >= 2 ? { h: +m[0], w: +m[1] } : { h: +m[0], w: +m[0] };
   }
 
+  // sidik jari berkas model: ukuran + hash dari cuplikan isinya
+  function sidik(b) { let h = 2166136261; for (let i = 0; i < b.length; i += 1021) h = Math.imul(h ^ b[i], 16777619); return b.length + '-' + (h >>> 0).toString(36); }
+
   /* Muat model sekali. opsi: { device: 'auto' | 'cpu', onProgress(fraksi) } */
   async function load(opt) {
     opt = opt || {};
@@ -144,17 +150,20 @@
     if (loading && loading.want === want) return loading.p;
     const p = (async () => {
       const bytes = await fetchModel(CFG.model, opt.onProgress);
-      const meta = onnxMeta(bytes);
+      const meta = onnxMeta(bytes), mb = bytes.length / 1048576, id = sidik(bytes);
       const wantGpu = want === 'auto' && await gpuReady();
-      const ort = await getOrt(wantGpu);
+      let ort = await getOrt(wantGpu, true);
       // GPU hanya bila bundel WebGPU yang termuat (pilihan CPU sebelumnya memuat bundel CPU saja)
       const tries = (wantGpu && bundle === 'webgpu') ? ['webgpu', 'wasm'] : ['wasm'];
       let s = null, used = null, last = null;
-      for (const ep of tries) {
-        try {
-          s = await ort.InferenceSession.create(bytes, { executionProviders: [ep], graphOptimizationLevel: 'all' });
-          used = ep; break;
-        } catch (e) { last = e; }
+      const buat = async (ep) => {
+        // yang dikirim ke latar belakang salinannya, karena aslinya tidak bisa dipakai lagi setelah dikirim
+        const isi = ort.env.wasm.proxy ? bytes.slice() : bytes;
+        try { s = await ort.InferenceSession.create(isi, { executionProviders: [ep], graphOptimizationLevel: 'all' }); used = ep; } catch (e) { last = e; }
+      };
+      for (const ep of tries) { await buat(ep); if (s) break; }
+      if (!s && ort.env.wasm.proxy) {             // latar belakang tidak bisa dipakai di browser ini: jalankan di halaman
+        global.ort = undefined; ort = await getOrt(false, false); await buat('wasm');
       }
       if (!s) throw err('session', 'Model tidak bisa dijalankan: ' + (last && last.message));
 
@@ -172,7 +181,7 @@
         names: parseNames(meta.names),
         end2end: /true/i.test(meta.end2end || '') || /'nms':\s*True/.test(meta.args || ''),
         input: s.inputNames[0], output: s.outputNames[0],
-        mb: bytes.length / 1048576
+        mb, id                              // id berubah bila berkas modelnya diganti
       };
       return info;
     })();
@@ -359,20 +368,26 @@
     return { boxes: all, ms: performance.now() - t0, tiles: tiles.length };
   }
 
+  /* Berapa gambar berukuran w x h yang muat dalam satu masukan model bila sisi terpanjangnya jadi side px. */
+  function muat(w, h, side) {
+    const S = info.size, r = side / Math.max(w, h), g = side < Math.min(S.w, S.h) ? 4 : 0;     // g: jarak antargambar
+    return { nx: Math.max(1, Math.floor(S.w / (Math.round(w * r) + g))), ny: Math.max(1, Math.floor(S.h / (Math.round(h * r) + g))) };
+  }
+
   /* Deteksi banyak gambar kecil sekaligus: beberapa frame video dijajar dalam satu masukan model.
      list: daftar <canvas>; opsi: { side: sisi terpanjang tiap gambar di masukan model (px), conf, iou, onBatch(f) }
      Hasil: daftar kotak [x1, y1, x2, y2, skor] per gambar, dalam piksel gambar itu. */
   async function detectMany(list, opt) {
     if (!session) throw err('notloaded', 'Model belum dimuat');
-    const S = info.size, M = Math.min(S.w, S.h), side = Math.min(M, Math.round(opt.side)), n = Math.max(1, Math.floor(M / Math.max(1, side + (side < M ? 4 : 0))));
-    const cell = Math.floor(M / n), per = n * n, out = list.map(() => []), ort = global.ort, conf = opt.conf != null ? opt.conf : 0.25;
+    const S = info.size, side = Math.min(S.w, S.h, Math.round(opt.side)), k = list.map((s) => muat(s.width, s.height, side)).reduce((a, b) => ({ nx: Math.min(a.nx, b.nx), ny: Math.min(a.ny, b.ny) }), { nx: 99, ny: 99 });
+    const nx = k.nx, cw = Math.floor(S.w / nx), ch = Math.floor(S.h / k.ny), per = nx * k.ny, out = list.map(() => []), ort = global.ort, conf = opt.conf != null ? opt.conf : 0.25;
     const c = document.createElement('canvas'); c.width = S.w; c.height = S.h;
     for (let q = 0; q < list.length; q += per) {
       const x = c.getContext('2d', { willReadFrequently: true }), part = list.slice(q, q + per);
       x.fillStyle = 'rgb(114,114,114)'; x.fillRect(0, 0, S.w, S.h); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
       const pos = part.map((s, i) => {
         const r = side / Math.max(s.width, s.height), w = Math.round(s.width * r), h = Math.round(s.height * r);
-        const px = (i % n) * cell + ((cell - w) >> 1), py = Math.floor(i / n) * cell + ((cell - h) >> 1);
+        const px = (i % nx) * cw + ((cw - w) >> 1), py = Math.floor(i / nx) * ch + ((ch - h) >> 1);
         x.drawImage(s, px, py, w, h); return { r, px, py, w, h };
       });
       const lb = letterbox(c, 0, 0, S.w, S.h, S), feeds = {};
@@ -401,7 +416,7 @@
   }
 
   global.PipaML = {
-    load, detect, detectMany, modelExists,
+    load, detect, detectMany, muat, modelExists,
     get info() { return info; },
     get loaded() { return !!session; },
     config: CFG,

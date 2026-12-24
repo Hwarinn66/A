@@ -11,6 +11,7 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 | `detector.js` | Algoritma deteksi pipa berpelindung (JavaScript murni, tanpa library) |
 | `ml.js` | Deteksi pipa polos dengan model machine learning, dijalankan di GPU atau CPU HP |
 | `video.js`, `peta.js` | Hitung dari video: mengambil frame, menyusun peta tumpukan, memberi nomor tiap pipa |
+| `alat/` | Sumber C untuk hitungan berat di `peta.js` dan skrip pemasangnya. Tidak dibuka oleh situs |
 | `model/` | Tempat model `pipa.onnx` (lihat `model/README.md`) |
 | `vendor/ort/` | ONNX Runtime Web, mesin yang menjalankan model di browser HP |
 | `sw.js`, `manifest.webmanifest`, `icon-*.png` | Agar bisa dipasang di layar utama dan dipakai tanpa sinyal |
@@ -82,16 +83,34 @@ Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
 3. Ketuk **Hitung dari video** dan biarkan halaman tetap terbuka.
 4. Hasilnya peta tampak depan dengan nomor tiap pipa. **Batasi area**, **Tambah pipa**, dan **Hapus pipa** berlaku di peta. **Putar video dengan kotak** menampilkan nomor yang sama di atas videonya.
 
-Cara kerjanya: `video.js` mengambil 4 sampai 6 frame per detik dan menjalankan model di tiap frame. `peta.js` (di latar belakang) mencocokkan frame, lalu menyusun semua pipa sebagai lingkaran berukuran sama di satu bidang. Tiap pipa hanya punya satu tempat di peta, jadi tidak terhitung dua kali walau kamera kembali. Pipa yang ukurannya lain atau tidak menempel ke blok utama dibuang.
+### Cara kerjanya
 
-Batasannya: baru dicoba pada dua video pipa berpelindung oranye. Yang jumlahnya sudah diperiksa di gambar baru satu (86 pipa). Peta baris paling atas dan paling pinggir paling rawan meleset, jadi cocokkan dulu dengan tumpukannya.
+1. `video.js` mengambil 4 sampai 6 frame per detik dan menjalankan model di tiap frame. Beberapa frame dijajar dalam satu masukan model.
+2. `peta.js` mencari titik ciri di tutup pipa (tulisan, goresan, corak) lalu mencocokkannya antarframe. Dari situ tiap pipa dilacak sebagai satu identitas, termasuk saat kamera kembali dan pipanya terlihat dari arah lain.
+3. Semua pipa disusun sebagai lingkaran berukuran sama di satu bidang. Tiap pipa hanya punya satu tempat, jadi tidak terhitung dua kali. Pipa yang ukurannya lain atau tidak menempel ke blok utama dibuang.
+4. Model memeriksa gambar petanya sekali lagi untuk mencari pipa yang belum bernomor.
+
+Supaya cepat, pembacaan video, model, dan pencocokan frame berjalan bersamaan di inti prosesor yang berbeda. Tiga hitungan terberat di `peta.js` ditulis dalam C dan dikompilasi ke WebAssembly. Kalau `alat/peta.c` diubah, jalankan `sh alat/buat.sh` (perlu clang dan wasm-ld) untuk memasangnya ke `peta.js`. Lama tiap tahap tertulis di **Pengaturan lanjutan** setelah menghitung.
+
+Ukuran frame yang cocok untuk model dipilih otomatis dan diingat di HP. Kalau `model/pipa.onnx` diganti, pilihannya dicari ulang sendiri.
+
+### Hasil uji
+
+| Video | Jumlah sebenarnya | Hasil |
+|---|---|---|
+| Pelindung oranye, 15,6 detik | 86 | 86 |
+| Pelindung oranye, 8,3 detik | 139 (dihitung mata dari gambar petanya) | 139 |
+| Dua video itu dicerminkan, dibalik, digelapkan, dikaburkan, atau diambil di saat lain | 86 dan 139 | 85 sampai 86, dan 137 sampai 139 |
+| 7 video tiruan dari foto berlabel (112 sampai 565 pipa) | sesuai label | tidak ada pipa yang tercatat dua kali; di 6 video selisihnya paling banyak 3, satu video terlalu pendek untuk menampilkan seluruh tumpukan. Ini menguji penyambungan frame saja, karena fotonya ikut dilatih ke model |
+
+Batasannya: video aslinya baru dua, keduanya pelindung oranye, dan aturan di `peta.js` disetel memakai dua video itu. Tumpukan baru bisa meleset lebih banyak. Pipa di baris paling atas dan paling pinggir paling rawan terlewat, jadi cocokkan dulu dengan tumpukannya.
 
 ## Model machine learning
 
 Mode **Polos** dan **Berpelindung, cara Model ML** memakai model YOLO11n (`model/pipa.onnx`) yang dijalankan di HP pengguna:
 
 - **GPU HP** lewat WebGPU bila browser mendukung (Chrome Android versi baru, Safari iOS 26).
-- **CPU HP** lewat WebAssembly bila tidak. `sw.js` menambahkan header isolasi supaya CPU boleh memakai beberapa inti sekaligus (berlaku mulai kunjungan kedua).
+- **CPU HP** lewat WebAssembly bila tidak, di latar belakang supaya halaman tidak macet. `sw.js` menambahkan header isolasi supaya CPU boleh memakai beberapa inti sekaligus (berlaku mulai kunjungan kedua).
 
 Model dilatih dari 7 foto tumpukan (3 berpelindung oranye, 4 polos; 1.817 kotak), satu kelas `pipa`, ukuran masukan 960 px.
 Uji jujur sebelum model akhir dilatih: 2 foto disisihkan dan tidak ikut dilatih, lalu dihitung di halaman ini:

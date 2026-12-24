@@ -18,7 +18,7 @@
     toolsBox: $('.tools'), mlAdv: $('#mlAdv'), methodBox: $('#methodBox'),
     methods: Array.from(document.querySelectorAll('input[name="method"]')), mlTiles: $('#mlTiles'), mlDev: $('#mlDev'), autoSizeRow: $('#autoSizeRow'),
     inVid: $('#inVid'), inVidCam: $('#inVidCam'), btnVid: $('#btnVid'), btnVidCam: $('#btnVidCam'), btnVid2: $('#btnVid2'), btnBatal: $('#btnBatal'),
-    vidNote: $('#vidNote'), vidBox: $('#vidBox'), vidOpen: $('#vidOpen'), vidWrap: $('#vidWrap'), vidEl: $('#vidEl'), vidCv: $('#vidCv'), vidN: $('#vidN'),
+    vidNote: $('#vidNote'), waktu: $('#waktu'), vidBox: $('#vidBox'), vidOpen: $('#vidOpen'), vidWrap: $('#vidWrap'), vidEl: $('#vidEl'), vidCv: $('#vidCv'), vidN: $('#vidN'),
     tilesRow: $('#tilesRow'), resRow: $('#resRow')
   };
 
@@ -393,6 +393,11 @@
     return 'Perhitungan video gagal, kemungkinan memori HP tidak cukup. Tutup aplikasi lain, atau pakai video yang lebih pendek.';
   }
 
+  function rincianWaktu(R) {
+    const d = (ms) => (ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }), w = R.waktu;
+    return 'Rincian waktu (detik): menyiapkan ' + d(w.pilih) + ', model ' + d(w.model) + ', menunggu video ' + d(w.baca) + ', menyusun peta ' + d(w.peta) + ', memeriksa peta ' + d(w.periksa) + '. ' + R.frames.length + ' potongan video.';
+  }
+
   async function runVideo() {
     const V = st.vid, batal = V.batal = { ya: false };
     hideMsg(); tutupPemutar(); setBusy(true); el.btnBatal.hidden = false;
@@ -408,7 +413,7 @@
       V.R = R; st.src = R.peta; st.roi = null; st.tool = null; resetResults(false); setZoom(1, 0, 0); buildWork();
       st.auto = R.pipa.slice(); st.radius = R.pipa.length ? R.pipa[0].r : null;
       st.counted = true; st.ms = R.ms; st.mlUsed = backendLabel(PipaML.info);
-      el.vidEl.src = V.v.url;
+      el.vidEl.src = V.v.url; el.waktu.textContent = rincianWaktu(R);
       if (R.terpotong) showMsg('Videonya panjang, jadi hanya ' + Math.round(R.frames[R.frames.length - 1].t) + ' detik pertama yang dihitung. Untuk tumpukan besar, rekam beberapa video pendek.');
       else if (R.kamera < 0.8 * R.frames.length) showMsg('Sebagian video tidak bisa disambung ke peta (' + (R.frames.length - R.kamera) + ' dari ' + R.frames.length + ' potongan). Periksa apakah ada bagian tumpukan yang belum masuk.');
     } catch (e) {
@@ -777,7 +782,7 @@
     const bare = usesML();           // tampilan untuk model ML (pipa polos, atau berpelindung cara Model ML)
     const vid = !!st.vid, peta = vid && !!st.vid.R;
     el.stage.classList.toggle('peta', peta);
-    el.vidNote.hidden = !vid || peta; el.vidBox.hidden = !peta;
+    el.vidNote.hidden = !vid || peta; el.vidBox.hidden = !peta; el.waktu.hidden = !peta;
     el.tilesRow.hidden = el.resRow.hidden = vid;
     el.toolsBox.hidden = vid && !peta;
     el.methodBox.hidden = st.kind !== 'coated' || vid;
