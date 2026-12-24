@@ -1,7 +1,8 @@
 /* peta.c: hitungan berat untuk peta.js, dikompilasi ke WebAssembly SIMD.
  *
- * Isinya tiga hal: titik ciri SIFT (ciri), pencocokan titik ciri (cocok), dan faktorisasi
- * Cholesky (chol) untuk merapikan letak kamera dan pipa. Semua memori diatur dari peta.js.
+ * Isinya empat hal: titik ciri SIFT (ciri), pencocokan titik ciri (cocok), faktorisasi
+ * Cholesky (chol) untuk merapikan letak kamera dan pipa, dan pemasangan kotak ke tepi ujung
+ * pipa (tepi). Semua memori diatur dari peta.js.
  *
  * Kompilasi (hasilnya disalin ke peta.js sebagai teks base64):  sh alat/buat.sh
  */
@@ -235,4 +236,76 @@ EKSPOR("chol") int chol(double *A, int n) {
     }
   }
   return 1;
+}
+
+/* ---------- memasang kotak ke tepi luar ujung pipa ---------- */
+
+/* Kemiringan terang (gx, gy berselang-seling) pada tiga tingkat kehalusan, ke A; ruang kerja di T. */
+EKSPOR("miring") void miring(const u8 *V, int w, int h, u8 *T, float *A) {
+  static const float SG[3] = { 4, 2, 1 };
+  float *row = (float *)T; T += 4 * (w + 256); float *tmp = (float *)T; T += 4 * w * h; float *in = (float *)T; T += 4 * w * h; float *bl = (float *)T;
+  for (int i = 0; i < w * h; i++) in[i] = V[i];
+  __builtin_memset(A, 0, 24 * w * h);
+  for (int l = 0; l < 3; l++, A += 2 * w * h) {
+    const float f = 4 * SG[l] / 3; const v128_t F = wasm_f32x4_splat(f); kabur(in, bl, tmp, row, w, h, SG[l]);
+    for (int y = 1; y < h - 1; y++) {
+      const float *p = bl + y * w; float *g = A + 2 * y * w; int x = 1;
+      for (; x + 4 < w; x += 4) {
+        v128_t a = wasm_f32x4_mul(F, wasm_f32x4_sub(wasm_v128_load(p + x + 1), wasm_v128_load(p + x - 1))), b = wasm_f32x4_mul(F, wasm_f32x4_sub(wasm_v128_load(p + x + w), wasm_v128_load(p + x - w)));
+        wasm_v128_store(g + 2 * x, wasm_i32x4_shuffle(a, b, 0, 4, 1, 5)); wasm_v128_store(g + 2 * x + 4, wasm_i32x4_shuffle(a, b, 2, 6, 3, 7));
+      }
+      for (; x < w - 1; x++) { g[2 * x] = f * (p[x + 1] - p[x - 1]); g[2 * x + 1] = f * (p[x + w] - p[x - w]); }
+    }
+  }
+}
+
+#define NT 48
+typedef struct { const float *G; int w, h; float cx, cy, hx, hy, kb, kg, ks, ux[NT], uy[NT], nx[NT], ny[NT]; } Elips;
+
+/* rata-rata beda terang searah garis normal pada elips berukuran ro kali; positif bila makin gelap ke luar */
+static inline float rata(const Elips *e, const float *X, float ro, int loncat) {
+  const float ax = e->cx + e->hx * X[0] + 0.5f, ay = e->cy + e->hy * X[1] + 0.5f, bx = e->hx * ro * X[2], by = e->hy * ro * X[3]; float t = 0;
+  for (int i = 0; i < NT; i += loncat) {
+    int x = (int)(ax + bx * e->ux[i]), y = (int)(ay + by * e->uy[i]); if ((unsigned)x >= (unsigned)e->w || (unsigned)y >= (unsigned)e->h) continue;
+    const float *g = e->G + 2 * (y * e->w + x); float v = -(g[0] * e->nx[i] + g[1] * e->ny[i]); t += v < -90 ? -90 : v > 90 ? 90 : v;
+  }
+  return t * loncat / NT;
+}
+static inline float atas(float v, float b) { return v < b ? b : v; }
+/* Bibir pipa lebih terang daripada celah di luarnya dan daripada bagian dalamnya. */
+static float nilai(const Elips *e, const float *X, int teliti) {
+  float o = rata(e, X, 1, teliti ? 1 : 3), d = -rata(e, X, 0.86f, teliti ? 1 : 3);
+  if (teliti) { d = atas(d, -rata(e, X, 0.82f, 1)); d = atas(d, -rata(e, X, 0.90f, 1)); }
+  return o + 0.7f * d - e->kb * MUTLAK(X[2] - X[3]) - e->kg * (MUTLAK(X[0]) + MUTLAK(X[1])) - e->ks * MUTLAK(X[2] + X[3] - 2);
+}
+
+/* Cari geseran dan ukuran elips yang paling pas dengan bibir pipa.
+   G: hasil miring(); el: tengah dan setengah ukuran kotak awal (4 angka per pipa); u: bentuk elipsnya, NT titik (x, y)
+   ternormalkan ke -1..1; luas: 1 = ukuran elipsnya boleh jauh berubah, 0 = hampir tetap; out: x1, y1, x2, y2, nilai (5 angka per pipa). */
+EKSPOR("tepi") void tepi(const float *G, int w, int h, int n, const float *el, const float *u, int luas, float *out) {
+  for (int k = 0; k < n; k++) {
+    Elips e = { G, w, h, el[4 * k], el[4 * k + 1], el[4 * k + 2], el[4 * k + 3], luas ? 14 : 60, 10, luas ? 0 : 20 }; const float *U = u + 2 * NT * k;
+    for (int i = 0; i < NT; i++) { float a = U[2 * i] * e.hy, b = U[2 * i + 1] * e.hx, l = AKARF(a * a + b * b) + 1e-9f; e.ux[i] = U[2 * i]; e.uy[i] = U[2 * i + 1]; e.nx[i] = a / l; e.ny[i] = b / l; }
+    float q[4] = { 0, 0, 1, 1 }, bs = -1e9f; const int lv = 2 * e.hy > 113 ? 0 : 1, m = 4, r = luas ? 5 : 3; const float st = 0.06f, s0 = luas ? 0.8f : 0.94f, ds = 0.06f;
+    e.G = G + 2 * lv * w * h;
+    for (int a = -m; a <= m; a++) for (int b = -m; b <= m; b++) for (int c = 0; c < r; c++) for (int d = maxi(0, c - 2); d <= mini(r - 1, c + 2); d++) {
+      float X[4] = { a * st, b * st, s0 + ds * c, s0 + ds * d }, v = nilai(&e, X, 0); if (v > bs) { bs = v; for (int i = 0; i < 4; i++) q[i] = X[i]; }
+    }
+    /* perhalus: geser satu angka setiap kali, langkahnya diperkecil bila sudah tidak membaik */
+    e.G = G + 2 * w * h; bs = nilai(&e, q, 1);
+    for (float t = 0.03f; t > 0.003f; t *= 0.5f) {
+      if (t < 0.012f && e.G < G + 4 * w * h) { e.G = G + 4 * w * h; bs = nilai(&e, q, 1); }
+      for (int it = 0; it < 6; it++) {
+        float b = bs, z[4];
+        for (int i = 0; i < 12; i++) {                       /* 4 angka satu-satu, lalu sisi kiri/kanan/atas/bawah saja */
+          float X[4] = { q[0], q[1], q[2], q[3] }, g = i & 1 ? t : -t; int j = i >> 1;
+          if (j < 4) X[j] += g; else { X[j - 4] += g / 2; X[j - 2] += g / 2; }
+          float v = nilai(&e, X, 1); if (v > b) { b = v; for (int a = 0; a < 4; a++) z[a] = X[a]; }
+        }
+        for (int j = 0; j < 2; j++) for (int g = -1; g < 2; g += 2) { float X[4] = { q[0], q[1], q[2], q[3] }; X[j] += g * t / 2; X[j + 2] -= g * t / 2; float v = nilai(&e, X, 1); if (v > b) { b = v; for (int a = 0; a < 4; a++) z[a] = X[a]; } }
+        if (b <= bs + 1e-4f) break; bs = b; for (int a = 0; a < 4; a++) q[a] = z[a];
+      }
+    }
+    float *o = out + 5 * k; o[0] = e.cx + e.hx * (q[0] - q[2]); o[1] = e.cy + e.hy * (q[1] - q[3]); o[2] = e.cx + e.hx * (q[0] + q[2]); o[3] = e.cy + e.hy * (q[1] + q[3]); o[4] = bs;
+  }
 }

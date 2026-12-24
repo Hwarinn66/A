@@ -11,6 +11,7 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 | `detector.js` | Algoritma deteksi pipa berpelindung (JavaScript murni, tanpa library) |
 | `ml.js` | Deteksi pipa polos dengan model machine learning, dijalankan di GPU atau CPU HP |
 | `video.js`, `peta.js` | Hitung dari video: mengambil frame, menyusun peta tumpukan, memberi nomor tiap pipa |
+| `putar.js` | Memutar video dengan kotak bernomor dan menyimpannya jadi MP4 |
 | `alat/` | Sumber C untuk hitungan berat di `peta.js` dan skrip pemasangnya. Tidak dibuka oleh situs |
 | `model/` | Tempat model `pipa.onnx` (lihat `model/README.md`) |
 | `vendor/ort/` | ONNX Runtime Web, mesin yang menjalankan model di browser HP |
@@ -82,6 +83,7 @@ Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
 2. Kalau ada blok lain di sebelahnya, ketuk satu pipa di blok yang mau dihitung (boleh dilewati).
 3. Ketuk **Hitung dari video** dan biarkan halaman tetap terbuka.
 4. Hasilnya peta tampak depan dengan nomor tiap pipa. **Batasi area**, **Tambah pipa**, dan **Hapus pipa** berlaku di peta. **Putar video dengan kotak** menampilkan nomor yang sama di atas videonya.
+5. **Unduh video** menyimpannya sebagai MP4 untuk dokumentasi: kotak dan nomor tiap pipa, jumlah yang terus bertambah, catatan dan tanggal di pita bawah, lalu peta bernomor selama 3 detik di akhir. Videonya tanpa suara. Biarkan halaman tetap terbuka selama menyimpan.
 
 ### Cara kerjanya
 
@@ -89,6 +91,8 @@ Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
 2. `peta.js` mencari titik ciri di tutup pipa (tulisan, goresan, corak) lalu mencocokkannya antarframe. Dari situ tiap pipa dilacak sebagai satu identitas, termasuk saat kamera kembali dan pipanya terlihat dari arah lain.
 3. Semua pipa disusun sebagai lingkaran berukuran sama di satu bidang. Tiap pipa hanya punya satu tempat, jadi tidak terhitung dua kali. Pipa yang ukurannya lain atau tidak menempel ke blok utama dibuang.
 4. Model memeriksa gambar petanya sekali lagi untuk mencari pipa yang belum bernomor.
+
+Kotak di video dirapikan menyusul di latar belakang, setelah jumlahnya tampil. Kotak dari model sering ikut memuat badan pipa, jadi `peta.js` mencari bibir pipanya di gambar, lalu menghitung ulang letak kamera dan pipa dengan syarat kamera sungguhan (satu panjang fokus) dan ujung pipa yang boleh maju atau mundur. Saat diputar atau disimpan, `putar.js` mencocokkan setiap gambar video dengan potongan terdekat, supaya kotaknya tidak bergeser ketika tangan goyang. Penyimpanan memakai pengode video bawaan browser (WebCodecs); browser yang belum punya memakai MediaRecorder.
 
 Supaya cepat, pembacaan video, model, dan pencocokan frame berjalan bersamaan di inti prosesor yang berbeda. Tiga hitungan terberat di `peta.js` ditulis dalam C dan dikompilasi ke WebAssembly. Kalau `alat/peta.c` diubah, jalankan `sh alat/buat.sh` (perlu clang dan wasm-ld) untuk memasangnya ke `peta.js`. Lama tiap tahap tertulis di **Pengaturan lanjutan** setelah menghitung.
 

@@ -119,16 +119,22 @@
             <button type="button" id="vidPlay" class="btn">Jeda</button>
             <input type="range" id="vidSeek" min="0" max="1000" value="0" aria-label="Posisi video">
           </div>
+          <div class="vidctl" id="vidProses" hidden>
+            <progress id="vidMaju" max="100" value="0" aria-label="Kemajuan menyimpan video"></progress>
+            <button type="button" id="vidStop" class="btn">Batalkan</button>
+          </div>
         </div>
       </div>
 
       <div class="save">
         <label for="note" class="sr">Catatan tumpukan</label>
-        <input id="note" type="text" placeholder="Catatan, ikut tertulis di gambar (mis. blok C, 8 inci)" maxlength="160" autocomplete="off">
+        <input id="note" type="text" placeholder="Catatan, mis. blok C, 8 inci (ikut tertulis di gambar dan video)" maxlength="160" autocomplete="off">
         <div class="actions">
           <button type="button" id="btnSave" class="btn">Simpan hasil</button>
           <button type="button" id="btnPng" class="btn">Unduh gambar</button>
+          <button type="button" id="btnMp4" class="btn" hidden>Unduh video</button>
         </div>
+        <p id="vidMsg" class="hint" role="status" aria-live="polite" hidden></p>
       </div>
 
       <details class="adv">
@@ -193,6 +199,8 @@
 
   <script src="detector.js"></script>
   <script src="ml.js"></script>
+  <script src="peta.js"></script>
+  <script src="putar.js"></script>
   <script src="video.js"></script>
   <script src="app.js"></script>
 </body>

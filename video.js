@@ -124,9 +124,9 @@
     const sisiUntuk = (skala) => Math.max(CFG.sisi, Math.min(besar, Math.round(Math.max(...skala) * S)));
 
     // peta.js bekerja di latar belakang sejak frame pertama selesai
-    const W = new Worker('peta.js'); let galat = null, terima = 0, pesan = null, tiba = null;
+    const W = new Worker('peta.js'); let galat = null, terima = 0, pesan = null, tiba = null, rapi = null, selesai = false;
     W.onerror = (e) => { e.preventDefault && e.preventDefault(); galat = galat || err('galat', e.message); tiba && tiba(); };
-    W.onmessage = (ev) => { const m = ev.data; if (m.jenis === 'terima') terima++; else if (m.jenis === 'gagal') galat = galat || err(m.kode, m.pesan); else if (m.jenis === 'maju') maju('Menyusun peta', m.f); else pesan = m; tiba && tiba(); };
+    W.onmessage = (ev) => { const m = ev.data; if (m.jenis === 'terima') terima++; else if (m.jenis === 'gerak') { if (rapi) rapi(m); } else if (m.jenis === 'gagal') { galat = galat || err(m.kode, m.pesan); if (rapi) rapi(null); } else if (m.jenis === 'maju') maju('Menyusun peta', m.f); else pesan = m; tiba && tiba(); };
     const cek = () => { if (batal.ya) throw err('batal'); if (galat) throw galat; };
     const tungguPesan = async (sela) => { while (!pesan) { cek(); if (sela) sela(); await new Promise((r) => { tiba = r; setTimeout(r, 250); }); } cek(); const m = pesan; pesan = null; return m; };
     const info = new Array(N); let siap = 0;
@@ -134,7 +134,7 @@
       const k = Math.max(c.width, c.height) > CFG.sisi ? kecil(c) : c, w = k.width, h = k.height, n = w * h, r = w / c.width;
       const d = k.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data, gray = new Uint8Array(n), rgb = i % lompat === 0 ? new Uint8Array(3 * n) : null;
       for (let a = 0, p = 0; a < n; a++, p += 4) { gray[a] = (d[p] * 77 + d[p + 1] * 150 + d[p + 2] * 29) >> 8; if (rgb) { rgb[3 * a] = d[p]; rgb[3 * a + 1] = d[p + 1]; rgb[3 * a + 2] = d[p + 2]; } }
-      info[i] = { t: T[i], w, h };
+      info[i] = { t: T[i], w, h, k: Putar.setengah(gray, w, h) };          // k: gambar kecil untuk mengikuti gerak kamera saat video diputar
       W.postMessage({ jenis: 'frame', i, f: { t: T[i], w, h, gray, rgb, det: det.map((b) => [b[0] * r, b[1] * r, b[2] * r, b[3] * r, b[4]]) } }, rgb ? [gray.buffer, rgb.buffer] : [gray.buffer]);
       maju('Membaca video', ++siap / N);
     };
@@ -183,30 +183,17 @@
       }
       W.postMessage({ jenis: 'isi', kotak });
       const m = await tungguPesan(); waktu.periksa = performance.now() - t;
-      return { peta: kanvas(m.peta), pipa: m.pipa, kotak: new Float32Array(m.kotak), np: m.np, frames: info, baris: m.baris, lain: m.lain, kamera: m.kamera, terpotong, ms: performance.now() - t0, waktu, skala };
-    } finally { W.terminate(); }
+      const R = { peta: kanvas(m.peta), pipa: m.pipa, bidang: m.bidang, frames: info, baris: m.baris, lain: m.lain, kamera: m.kamera, terpotong, ms: performance.now() - t0, waktu, skala, gerak: null };
+      // jumlahnya sudah ada; letak kotak untuk video dirapikan menyusul di latar belakang
+      t = performance.now(); selesai = true;
+      R.rapi = new Promise((ok) => { rapi = (g) => { rapi = null; W.terminate(); if (g) { R.gerak = { H: g.H, X: g.X, f: g.f }; waktu.kotak = performance.now() - t; } ok(R.gerak); }; W.onerror = () => rapi && rapi(null); });
+      R.tutup = () => { if (rapi) rapi(null); };
+      return R;
+    } finally { if (!selesai) W.terminate(); }
   }
 
   function kecil(c) { const r = CFG.sisi / Math.max(c.width, c.height), k = document.createElement('canvas'); k.width = Math.round(c.width * r); k.height = Math.round(c.height * r); const x = k.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(c, 0, 0, k.width, k.height); return k; }
   function kanvas(p) { const c = document.createElement('canvas'); c.width = p.W; c.height = p.H; c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(p.data), p.W, p.H), 0, 0); return c; }
 
-  /* Gambar kotak bernomor di atas video pada waktu t. aktif: Set id pipa yang masih dihitung. */
-  function gambarKotak(x, W, H, R, t, aktif) {
-    const F = R.frames; let a = 0; while (a < F.length - 1 && F[a + 1].t <= t) a++;
-    const b = Math.min(F.length - 1, a + 1), u = b > a ? Math.min(1, Math.max(0, (t - F[a].t) / (F[b].t - F[a].t))) : 0, sx = W / F[a].w, sy = H / F[a].h, K = R.kotak, np = R.np;
-    x.clearRect(0, 0, W, H); let n = 0; const lw = Math.max(1.5, W / 360);
-    x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
-    for (const p of R.pipa) {
-      if (!aktif.has(p.id)) continue;
-      const tl = F[p.lahir].t; if (tl > t + 1e-3) continue; n++;
-      const i = 4 * (a * np + p.id), j = 4 * (b * np + p.id), A = !isNaN(K[i]), B = !isNaN(K[j]); if (!A && !B || (!A && u < 0.5) || (!B && u >= 0.5)) continue;
-      const q = [0, 1, 2, 3].map((c) => A && B ? K[i + c] * (1 - u) + K[j + c] * u : A ? K[i + c] : K[j + c]), X = q[0] * sx, Y = q[1] * sy, w = (q[2] - q[0]) * sx, h = (q[3] - q[1]) * sy;
-      x.lineWidth = lw * 2; x.strokeStyle = 'rgba(0,0,0,.7)'; x.strokeRect(X, Y, w, h);
-      x.lineWidth = lw; x.strokeStyle = t - tl < 0.5 ? '#FFD400' : '#2BE37A'; x.strokeRect(X, Y, w, h);
-      const fs = Math.max(9, Math.min(W / 18, w * 0.34)); x.font = '700 ' + fs + 'px system-ui, sans-serif'; x.lineWidth = fs / 5; x.strokeStyle = 'rgba(0,0,0,.8)'; x.strokeText(p.no, X + w / 2, Y + h / 2); x.fillStyle = '#fff'; x.fillText(p.no, X + w / 2, Y + h / 2);
-    }
-    return n;
-  }
-
-  global.VideoPipa = { CFG, buka, proses, potret, gambarKotak };
+  global.VideoPipa = { CFG, buka, proses, potret, cari };
 })(window);

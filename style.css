@@ -240,5 +240,7 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
 .vidctl { display: flex; gap: 12px; align-items: center; }
 .vidctl .btn { min-width: 96px; min-height: 48px; }
 .vidctl input { flex: 1; min-width: 0; accent-color: var(--steel); min-height: 32px; }
+.vidctl[hidden] { display: none; }
+.vidctl progress { flex: 1; min-width: 0; height: 14px; accent-color: var(--yellow); }
 /* di peta video, tombol zoom dipindah ke bawah supaya tidak menutupi nomor pipa */
 .stage.peta .zoom { position: relative; z-index: 1; top: auto; right: auto; display: flex; justify-content: flex-end; padding: 8px; background: var(--panel); border-top: 2px solid var(--line); }
