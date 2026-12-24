@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Hitung pipa</title>
-  <meta name="description" content="Hitung ujung pipa dari foto. Seluruh perhitungan berjalan di HP, foto tidak dikirim ke mana pun.">
+  <meta name="description" content="Hitung ujung pipa dari foto atau video. Seluruh perhitungan berjalan di HP, tidak ada yang dikirim ke mana pun.">
   <meta name="theme-color" content="#F5B800">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
@@ -14,7 +14,7 @@
 <body>
   <header class="top">
     <h1>Hitung pipa</h1>
-    <p>Hitung ujung pipa dari foto, langsung di HP.</p>
+    <p>Hitung ujung pipa dari foto atau video, langsung di HP.</p>
   </header>
 
   <main>
@@ -24,6 +24,13 @@
         <div class="actions">
           <button type="button" id="btnCam" class="btn primary">Ambil foto</button>
           <button type="button" id="btnGal" class="btn">Pilih dari galeri</button>
+        </div>
+        <div class="vidpick">
+          <p class="empty-text2"><strong>Tumpukan di tengah gang, tidak muat dalam satu foto?</strong> Rekam video sambil menggeser kamera pelan-pelan ke seluruh tumpukan. Fitur ini masih uji coba.</p>
+          <div class="actions">
+            <button type="button" id="btnVidCam" class="btn">Rekam video</button>
+            <button type="button" id="btnVid" class="btn">Pilih video</button>
+          </div>
         </div>
       </div>
       <div id="stage" class="stage" hidden>
@@ -36,6 +43,8 @@
       </div>
       <input id="inCam" type="file" accept="image/*" capture="environment" hidden>
       <input id="inGal" type="file" accept="image/*" hidden>
+      <input id="inVidCam" type="file" accept="video/*" capture="environment" hidden>
+      <input id="inVid" type="file" accept="video/*" hidden>
     </section>
 
     <section id="panel" class="panel" hidden>
@@ -70,6 +79,8 @@
         <div id="chips" class="chips" hidden></div>
       </div>
 
+      <p id="vidNote" class="note" hidden>Hitung dari video masih uji coba dan bisa makan waktu beberapa menit. Biarkan halaman ini tetap terbuka sampai selesai.</p>
+
       <div class="tools" role="group" aria-label="Alat di atas foto">
         <button type="button" class="tool" data-tool="area">Batasi area</button>
         <button type="button" class="tool" data-tool="add">Tambah pipa</button>
@@ -85,6 +96,7 @@
       </div>
 
       <button type="button" id="btnRun" class="btn primary wide">Hitung pipa</button>
+      <button type="button" id="btnBatal" class="btn" hidden>Batalkan</button>
       <p id="msg" class="msg" role="status" aria-live="polite" hidden></p>
 
       <section class="tally" aria-live="polite">
@@ -94,6 +106,21 @@
           <p id="detail" class="tally-detail">Belum dihitung</p>
         </div>
       </section>
+
+      <div id="vidBox" class="vidbox" hidden>
+        <button type="button" id="vidOpen" class="btn wide2">Putar video dengan kotak</button>
+        <div id="vidWrap" hidden>
+          <div class="vidstage">
+            <video id="vidEl" playsinline muted preload="metadata"></video>
+            <canvas id="vidCv" aria-hidden="true"></canvas>
+            <span id="vidN" class="vidn">0 pipa</span>
+          </div>
+          <div class="vidctl">
+            <button type="button" id="vidPlay" class="btn">Jeda</button>
+            <input type="range" id="vidSeek" min="0" max="1000" value="0" aria-label="Posisi video">
+          </div>
+        </div>
+      </div>
 
       <div class="save">
         <label for="note" class="sr">Catatan tumpukan</label>
@@ -108,7 +135,7 @@
         <summary>Pengaturan lanjutan</summary>
         <div class="adv-body">
           <div id="mlAdv" class="adv-ml" hidden>
-            <label class="slider sel">
+            <label class="slider sel" id="tilesRow">
               <span>Potongan foto</span>
               <select id="mlTiles">
                 <option value="1" selected>Utuh (cepat)</option>
@@ -133,7 +160,7 @@
             <span>Sensitivitas <output id="sensOut"></output></span>
             <input type="range" id="sens" min="0" max="100" step="5" value="50">
           </label>
-          <label class="slider sel">
+          <label class="slider sel" id="resRow">
             <span>Ketelitian foto</span>
             <select id="res">
               <option value="640">Cepat (640 px)</option>
@@ -141,7 +168,10 @@
               <option value="1100">Teliti (1100 px)</option>
             </select>
           </label>
-          <button type="button" id="btnNew" class="btn">Ganti foto</button>
+          <div class="actions">
+            <button type="button" id="btnNew" class="btn">Ganti foto</button>
+            <button type="button" id="btnVid2" class="btn">Pilih video</button>
+          </div>
         </div>
       </details>
     </section>
@@ -158,10 +188,11 @@
     </section>
   </main>
 
-  <footer class="foot">Foto diproses di HP ini dan tidak dikirim ke mana pun.</footer>
+  <footer class="foot">Foto dan video diproses di HP ini dan tidak dikirim ke mana pun.</footer>
 
   <script src="detector.js"></script>
   <script src="ml.js"></script>
+  <script src="video.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

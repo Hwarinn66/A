@@ -7,9 +7,9 @@
    Berkas itu tersimpan sendiri saat pertama kali mode pipa polos dipakai, di simpanan
    terpisah yang tidak ikut terhapus ketika VERSI naik. Kalau berkasnya diganti di GitHub,
    salinan di HP ikut diperbarui saat ada sinyal. */
-const VERSI = 'hitung-pipa-v14';
+const VERSI = 'hitung-pipa-v15';
 const BESAR = 'hitung-pipa-besar';
-const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'video.js', 'peta.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' supaya tidak menyimpan salinan lama dari cache browser

@@ -10,6 +10,7 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 | `app.js` | Antarmuka: foto, pilih warna, batasi area, tambah/hapus pipa, riwayat |
 | `detector.js` | Algoritma deteksi pipa berpelindung (JavaScript murni, tanpa library) |
 | `ml.js` | Deteksi pipa polos dengan model machine learning, dijalankan di GPU atau CPU HP |
+| `video.js`, `peta.js` | Hitung dari video: mengambil frame, menyusun peta tumpukan, memberi nomor tiap pipa |
 | `model/` | Tempat model `pipa.onnx` (lihat `model/README.md`) |
 | `vendor/ort/` | ONNX Runtime Web, mesin yang menjalankan model di browser HP |
 | `sw.js`, `manifest.webmanifest`, `icon-*.png` | Agar bisa dipasang di layar utama dan dipakai tanpa sinyal |
@@ -71,6 +72,19 @@ Yang masih lemah:
 - **Hitam/coklat** hampir abu-abu, jadi warnanya tidak bisa membedakan pelindung dari baja, beton, atau celah gelap. Pada warna ini hitungan lebih banyak bergantung pada bentuk lingkaran; pakai **Batasi area** dan periksa hasilnya.
 - Foto yang **buram** (lensa berembun atau goyang) membuat tepi pelindung hilang. Lap lensa dan ambil ulang.
 - Foto terlalu terang atau kontras tinggi masih bisa kurang beberapa pipa; tambahkan dengan **Tambah pipa**.
+
+## Hitung dari video (uji coba)
+
+Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
+
+1. Ketuk **Rekam video** atau **Pilih video**. Geser kamera pelan-pelan ke seluruh tumpukan; usahakan sebagian pipa yang sama tetap terlihat saat bergeser. Durasi 5 sampai 25 detik paling pas (paling lama sekitar 37 detik yang diproses).
+2. Kalau ada blok lain di sebelahnya, ketuk satu pipa di blok yang mau dihitung (boleh dilewati).
+3. Ketuk **Hitung dari video** dan biarkan halaman tetap terbuka.
+4. Hasilnya peta tampak depan dengan nomor tiap pipa. **Batasi area**, **Tambah pipa**, dan **Hapus pipa** berlaku di peta. **Putar video dengan kotak** menampilkan nomor yang sama di atas videonya.
+
+Cara kerjanya: `video.js` mengambil 4 sampai 6 frame per detik dan menjalankan model di tiap frame. `peta.js` (di latar belakang) mencocokkan frame, lalu menyusun semua pipa sebagai lingkaran berukuran sama di satu bidang. Tiap pipa hanya punya satu tempat di peta, jadi tidak terhitung dua kali walau kamera kembali. Pipa yang ukurannya lain atau tidak menempel ke blok utama dibuang.
+
+Batasannya: baru dicoba pada dua video pipa berpelindung oranye. Yang jumlahnya sudah diperiksa di gambar baru satu (86 pipa). Peta baris paling atas dan paling pinggir paling rawan meleset, jadi cocokkan dulu dengan tumpukannya.
 
 ## Model machine learning
 

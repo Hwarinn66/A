@@ -77,3 +77,11 @@ Di **Pengaturan lanjutan**:
 - **Sensitivitas**: 50% sama dengan ambang keyakinan 0,40 (paling pas pada foto uji). Naikkan bila ada pipa yang terlewat, turunkan bila ada deteksi palsu.
 - **Potongan foto**: *Utuh* paling cepat dan cocok bila model dilatih dari foto tumpukan utuh. *2 × 2* atau *3 × 3* memotong foto menjadi beberapa bagian yang saling tumpang-tindih, sehingga pipa kecil terlihat lebih besar oleh model. Pakai hanya untuk tumpukan berisi sangat banyak pipa kecil; benda besar bisa terpecah.
 - **Prosesor**: *Otomatis* memakai GPU HP bila browser mendukung WebGPU, dan CPU HP bila tidak. Pilih *CPU HP saja* bila hasil di GPU terasa aneh atau lambat.
+
+## Melatih dengan potongan video
+
+Model baru untuk video cukup menggantikan `model/pipa.onnx`; tidak ada kode yang perlu diubah. `video.js` mencoba tiga ukuran frame saat mulai dan memakai yang paling cocok dengan model.
+
+- Ambil 1 frame tiap 0,5 sampai 1 detik, jangan semua frame.
+- Campurkan dengan foto lama, dalam satu model dan satu kelas `pipa`, supaya mode foto tidak menurun.
+- Pisahkan data uji per tumpukan, bukan per frame.

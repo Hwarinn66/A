@@ -359,6 +359,40 @@
     return { boxes: all, ms: performance.now() - t0, tiles: tiles.length };
   }
 
+  /* Deteksi banyak gambar kecil sekaligus: beberapa frame video dijajar dalam satu masukan model.
+     list: daftar <canvas>; opsi: { side: sisi terpanjang tiap gambar di masukan model (px), conf, iou, onBatch(f) }
+     Hasil: daftar kotak [x1, y1, x2, y2, skor] per gambar, dalam piksel gambar itu. */
+  async function detectMany(list, opt) {
+    if (!session) throw err('notloaded', 'Model belum dimuat');
+    const S = info.size, M = Math.min(S.w, S.h), side = Math.min(M, Math.round(opt.side)), n = Math.max(1, Math.floor(M / Math.max(1, side + (side < M ? 4 : 0))));
+    const cell = Math.floor(M / n), per = n * n, out = list.map(() => []), ort = global.ort, conf = opt.conf != null ? opt.conf : 0.25;
+    const c = document.createElement('canvas'); c.width = S.w; c.height = S.h;
+    for (let q = 0; q < list.length; q += per) {
+      const x = c.getContext('2d', { willReadFrequently: true }), part = list.slice(q, q + per);
+      x.fillStyle = 'rgb(114,114,114)'; x.fillRect(0, 0, S.w, S.h); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+      const pos = part.map((s, i) => {
+        const r = side / Math.max(s.width, s.height), w = Math.round(s.width * r), h = Math.round(s.height * r);
+        const px = (i % n) * cell + ((cell - w) >> 1), py = Math.floor(i / n) * cell + ((cell - h) >> 1);
+        x.drawImage(s, px, py, w, h); return { r, px, py, w, h };
+      });
+      const lb = letterbox(c, 0, 0, S.w, S.h, S), feeds = {};
+      feeds[info.input] = new ort.Tensor('float32', lb.t, [1, 3, S.h, S.w]);
+      const res = await session.run(feeds), o = res[info.output], data = o.getData ? await o.getData() : o.data;
+      let { boxes, nms: need } = decode(data, o.dims, conf, info.names.length);
+      if (o.dispose) o.dispose();
+      if (need) { if (boxes.length > CFG.maxCand) { boxes.sort((a, b) => b.score - a.score); boxes.length = CFG.maxCand; } boxes = nms(boxes, opt.iou || 0.5, 1); }
+      for (const b of boxes) {
+        const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2, i = pos.findIndex((p) => cx >= p.px && cx < p.px + p.w && cy >= p.py && cy < p.py + p.h);
+        if (i < 0) continue;
+        const p = pos[i], X = (v) => Math.max(0, Math.min(part[i].width, (v - p.px) / p.r)), Y = (v) => Math.max(0, Math.min(part[i].height, (v - p.py) / p.r));
+        out[q + i].push([X(b.x1), Y(b.y1), X(b.x2), Y(b.y2), b.score]);
+      }
+      if (opt.onBatch) opt.onBatch(Math.min(1, (q + per) / list.length));
+      await new Promise((r) => setTimeout(r, 0));
+    }
+    return out;
+  }
+
   async function modelExists() {
     try {
       const r = await fetch(CFG.model, { method: 'HEAD', cache: 'no-cache' });
@@ -367,7 +401,7 @@
   }
 
   global.PipaML = {
-    load, detect, modelExists,
+    load, detect, detectMany, modelExists,
     get info() { return info; },
     get loaded() { return !!session; },
     config: CFG,
