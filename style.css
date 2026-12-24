@@ -47,9 +47,8 @@ body {
   border-bottom: 2px solid var(--line);
 }
 .top h1 { margin: 0; font: 700 28px/1.1 var(--num); letter-spacing: .01em; }
-.top p { margin: 4px 0 0; color: var(--ink-soft); font-size: 15px; }
 
-main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; gap: 16px; }
+main { max-width: 720px; margin: 0 auto; padding: 16px 16px 32px; display: grid; gap: 16px; }
 
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
@@ -127,8 +126,6 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
 .seg input:checked + span { background: var(--steel); color: #fff; }
 .seg input:focus-visible + span { outline: 3px solid var(--ink); outline-offset: -5px; }
 
-.note { margin: -6px 0 0; padding: 10px 12px; border-left: 6px solid var(--yellow); background: var(--panel); font-size: 15px; }
-
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .chip {
   display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px 0 6px;
@@ -138,7 +135,7 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
 
 .tools { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .tool {
-  appearance: none; min-height: 48px; border: 2px solid var(--line); border-radius: var(--r);
+  appearance: none; min-height: 48px; padding: 0 4px; border: 2px solid var(--line); border-radius: var(--r); white-space: nowrap;
   background: var(--panel); color: var(--ink); font: 600 16px system-ui, sans-serif; cursor: pointer;
 }
 .tool[aria-pressed="true"] { background: var(--steel); color: #fff; }
@@ -198,8 +195,6 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
 #histList .t { font-weight: 600; word-break: break-word; }
 #histList .m { color: var(--ink-soft); font-size: 14px; }
 
-.foot { max-width: 720px; margin: 0 auto; padding: 8px 16px 32px; color: var(--ink-soft); font-size: 14px; }
-
 @media (min-width: 640px) {
   .empty { padding: 48px 28px; }
   .tools { grid-template-columns: repeat(4, 1fr); }
@@ -228,8 +223,6 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 8px; display: grid; 
 
 /* hitung dari video */
 .vidpick { border-top: 2px solid var(--line); padding-top: 16px; display: grid; gap: 12px; }
-.empty-text2 { margin: 0; max-width: 46ch; }
-.panel .note { margin: 0; }
 .vidbox { display: grid; gap: 10px; }
 .wide2 { width: 100%; }
 #vidWrap { display: grid; gap: 10px; }

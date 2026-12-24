@@ -55,7 +55,7 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 Keenam warna bawaan diukur dari foto pelindung asli di gudang. Supaya tetap terbaca di kondisi yang berbeda,
 mode **Pilih warna** melakukan tiga hal di HP sebelum menghitung:
 
-1. **Koreksi warna cahaya.** Cahaya sore, lampu kuning, atau lampu putih kebiruan menggeser warna (ungu jadi kemerahan, biru jadi kecoklatan). Situs mencari koreksi yang membuat pelindung paling cocok dengan warna yang dipilih. Koreksi hanya dipakai bila jelas lebih baik daripada foto apa adanya, jadi foto normal tidak diubah, dan kertas/beton tidak ikut "diwarnai". Bila koreksi dipakai, tertulis *Warna cahaya dikoreksi* di bawah angka hasil.
+1. **Koreksi warna cahaya.** Cahaya sore, lampu kuning, atau lampu putih kebiruan menggeser warna (ungu jadi kemerahan, biru jadi kecoklatan). Situs mencari koreksi yang membuat pelindung paling cocok dengan warna yang dipilih. Koreksi hanya dipakai bila jelas lebih baik daripada foto apa adanya, jadi foto normal tidak diubah, dan kertas/beton tidak ikut "diwarnai". Bila koreksinya kuat, ada peringatan di bawah angka hasil supaya pilihan warnanya diperiksa lagi.
 2. **Kalibrasi per foto.** Rona dan batas saturasi tiap warna disesuaikan dengan foto (di dalam area hitung bila dibatasi), sehingga foto berembun, pucat, gelap, atau terlalu jenuh tetap terbaca. Piksel yang sangat gelap diberi syarat warna lebih ketat karena warnanya tidak stabil (derau kamera).
 3. **Pelindung berlubang.** Pelindung yang tengahnya terbuka (memperlihatkan bagian dalam pipa) dinilai dari cincin warnanya, dan jari-jari pipa tidak terkunci ke lubangnya.
 
@@ -94,7 +94,7 @@ Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
 
 Kotak di video dirapikan menyusul di latar belakang, setelah jumlahnya tampil. Kotak dari model sering ikut memuat badan pipa, jadi `peta.js` mencari bibir pipanya di gambar, lalu menghitung ulang letak kamera dan pipa dengan syarat kamera sungguhan (satu panjang fokus) dan ujung pipa yang boleh maju atau mundur. Saat diputar atau disimpan, `putar.js` mencocokkan setiap gambar video dengan potongan terdekat, supaya kotaknya tidak bergeser ketika tangan goyang. Penyimpanan memakai pengode video bawaan browser (WebCodecs); browser yang belum punya memakai MediaRecorder.
 
-Supaya cepat, pembacaan video, model, dan pencocokan frame berjalan bersamaan di inti prosesor yang berbeda. Tiga hitungan terberat di `peta.js` ditulis dalam C dan dikompilasi ke WebAssembly. Kalau `alat/peta.c` diubah, jalankan `sh alat/buat.sh` (perlu clang dan wasm-ld) untuk memasangnya ke `peta.js`. Lama tiap tahap tertulis di **Pengaturan lanjutan** setelah menghitung.
+Supaya cepat, pembacaan video, model, dan pencocokan frame berjalan bersamaan di inti prosesor yang berbeda. Tiga hitungan terberat di `peta.js` ditulis dalam C dan dikompilasi ke WebAssembly. Kalau `alat/peta.c` diubah, jalankan `sh alat/buat.sh` (perlu clang dan wasm-ld) untuk memasangnya ke `peta.js`. Lama tiap tahap bisa dilihat di konsol browser: `__hitungPipa.st.vid.R.waktu`.
 
 Ukuran frame yang cocok untuk model dipilih otomatis dan diingat di HP. Kalau `model/pipa.onnx` diganti, pilihannya dicari ulang sendiri.
 
@@ -124,7 +124,7 @@ Uji jujur sebelum model akhir dilatih: 2 foto disisihkan dan tidak ikut dilatih,
 | Berpelindung oranye | 140 | 140 |
 | Polos | 170 | 168 |
 
-Sensitivitas 50% sama dengan ambang keyakinan 0,40. Status model tampil di bawah pilihan jenis pipa, dan waktu hitung serta prosesor yang dipakai tampil di bawah angka hasil.
+Sensitivitas 50% sama dengan ambang keyakinan 0,40. Status model tampil di bawah pilihan jenis pipa; prosesor yang dipakai bisa dilihat di konsol browser: `PipaML.info`.
 Area hitung, tambah/hapus pipa, simpan hasil, dan unduh gambar bekerja sama di semua mode.
 
 Batasan model sekarang: datanya baru 7 foto yang diambil lurus dari depan dengan jarak sedang. Foto yang sangat dekat, sangat miring, warna pelindung selain oranye, atau cahaya sore belum pernah dilihat model; untuk itu tambah data dan latih ulang (lihat [`model/README.md`](model/README.md)). Cara **Warna** tetap tersedia sebagai cadangan.

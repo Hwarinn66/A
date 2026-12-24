@@ -14,19 +14,18 @@
 <body>
   <header class="top">
     <h1>Hitung pipa</h1>
-    <p>Hitung ujung pipa dari foto atau video, langsung di HP.</p>
   </header>
 
   <main>
     <section class="photo" aria-label="Foto tumpukan pipa">
       <div id="empty" class="empty">
-        <p class="empty-text">Foto tumpukan dari depan, tegak lurus ke ujung pipa.</p>
+        <p class="empty-text">Foto tumpukan lurus dari depan.</p>
         <div class="actions">
           <button type="button" id="btnCam" class="btn primary">Ambil foto</button>
           <button type="button" id="btnGal" class="btn">Pilih dari galeri</button>
         </div>
         <div class="vidpick">
-          <p class="empty-text2"><strong>Tumpukan di tengah gang, tidak muat dalam satu foto?</strong> Rekam video sambil menggeser kamera pelan-pelan ke seluruh tumpukan. Fitur ini masih uji coba.</p>
+          <p class="empty-text">Atau rekam sambil menggeser kamera pelan-pelan.</p>
           <div class="actions">
             <button type="button" id="btnVidCam" class="btn">Rekam video</button>
             <button type="button" id="btnVid" class="btn">Pilih video</button>
@@ -79,15 +78,13 @@
         <div id="chips" class="chips" hidden></div>
       </div>
 
-      <p id="vidNote" class="note" hidden>Hitung dari video masih uji coba dan bisa makan waktu beberapa menit. Biarkan halaman ini tetap terbuka sampai selesai.</p>
-
       <div class="tools" role="group" aria-label="Alat di atas foto">
         <button type="button" class="tool" data-tool="area">Batasi area</button>
         <button type="button" class="tool" data-tool="add">Tambah pipa</button>
         <button type="button" class="tool" data-tool="del">Hapus pipa</button>
         <button type="button" class="tool" id="btnMask" aria-pressed="false">Lihat warna</button>
       </div>
-      <div class="hintrow">
+      <div id="hintRow" class="hintrow" hidden>
         <p id="hint" class="hint" aria-live="polite"></p>
         <div class="hint-actions">
           <button type="button" id="btnUndo" class="link" hidden>Urungkan</button>
@@ -99,11 +96,11 @@
       <button type="button" id="btnBatal" class="btn" hidden>Batalkan</button>
       <p id="msg" class="msg" role="status" aria-live="polite" hidden></p>
 
-      <section class="tally" aria-live="polite">
+      <section id="tally" class="tally" aria-live="polite" hidden>
         <div class="tally-n"><span id="count">0</span></div>
         <div class="tally-t">
           <p class="tally-label">pipa</p>
-          <p id="detail" class="tally-detail">Belum dihitung</p>
+          <p id="detail" class="tally-detail" hidden></p>
         </div>
       </section>
 
@@ -128,7 +125,7 @@
 
       <div class="save">
         <label for="note" class="sr">Catatan tumpukan</label>
-        <input id="note" type="text" placeholder="Catatan, mis. blok C, 8 inci (ikut tertulis di gambar dan video)" maxlength="160" autocomplete="off">
+        <input id="note" type="text" placeholder="Catatan, mis. blok C, 8 inci" maxlength="160" autocomplete="off">
         <div class="actions">
           <button type="button" id="btnSave" class="btn">Simpan hasil</button>
           <button type="button" id="btnPng" class="btn">Unduh gambar</button>
@@ -157,7 +154,6 @@
               </select>
             </label>
           </div>
-          <p id="waktu" class="hint" hidden></p>
           <label class="row" id="autoSizeRow"><input type="checkbox" id="autoSize" checked><span>Ukuran pipa otomatis</span></label>
           <label class="slider" id="sizeBox" hidden>
             <span>Ukuran pipa <output id="sizeOut"></output></span>
@@ -194,8 +190,6 @@
       <ul id="histList"></ul>
     </section>
   </main>
-
-  <footer class="foot">Foto dan video diproses di HP ini dan tidak dikirim ke mana pun.</footer>
 
   <script src="detector.js"></script>
   <script src="ml.js"></script>

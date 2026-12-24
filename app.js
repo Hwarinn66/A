@@ -18,7 +18,7 @@
     toolsBox: $('.tools'), mlAdv: $('#mlAdv'), methodBox: $('#methodBox'),
     methods: Array.from(document.querySelectorAll('input[name="method"]')), mlTiles: $('#mlTiles'), mlDev: $('#mlDev'), autoSizeRow: $('#autoSizeRow'),
     inVid: $('#inVid'), inVidCam: $('#inVidCam'), btnVid: $('#btnVid'), btnVidCam: $('#btnVidCam'), btnVid2: $('#btnVid2'), btnBatal: $('#btnBatal'),
-    vidNote: $('#vidNote'), waktu: $('#waktu'), vidBox: $('#vidBox'), vidOpen: $('#vidOpen'), vidWrap: $('#vidWrap'), vidEl: $('#vidEl'), vidCv: $('#vidCv'), vidN: $('#vidN'),
+    tally: $('#tally'), hintRow: $('#hintRow'), vidBox: $('#vidBox'), vidOpen: $('#vidOpen'), vidWrap: $('#vidWrap'), vidEl: $('#vidEl'), vidCv: $('#vidCv'), vidN: $('#vidN'),
     btnMp4: $('#btnMp4'), vidMsg: $('#vidMsg'), vidProses: $('#vidProses'), vidMaju: $('#vidMaju'), vidStop: $('#vidStop'),
     tilesRow: $('#tilesRow'), resRow: $('#resRow')
   };
@@ -60,10 +60,9 @@
     del: 'Ketuk lingkaran yang salah untuk menghapusnya.',
     pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
     preset: 'Ketuk warna pelindung yang ada di tumpukan. Boleh lebih dari satu.',
-    vid: 'Kalau ada blok lain di sebelahnya, ketuk satu pipa di blok yang mau dihitung. Boleh dilewati.',
+    vid: 'Ada blok lain di sebelahnya? Ketuk satu pipa di blok yang mau dihitung.',
     vidPilih: 'Blok dipilih. Ketuk pipa lain untuk mengganti.',
-    vidArea: 'Seret di peta untuk membuat kotak. Hanya pipa di dalam kotak yang dihitung.',
-    idle: 'Cubit foto dengan dua jari, atau pakai tombol +, untuk memperbesar.'
+    vidArea: 'Seret di peta untuk membuat kotak. Hanya pipa di dalam kotak yang dihitung.'
   };
 
   /* ---------- foto ---------- */
@@ -87,7 +86,7 @@
     resetResults(true);
     setZoom(1, 0, 0);
     buildWork();
-    el.empty.hidden = true; el.stage.hidden = false; el.panel.hidden = false; el.hist.hidden = false;
+    el.empty.hidden = true; el.stage.hidden = false; el.panel.hidden = false;
     refreshUI(); render();
     if (usesML()) prepareML().catch(() => {});
     el.stage.scrollIntoView({ block: 'start', behavior: 'smooth' });
@@ -231,13 +230,12 @@
     await new Promise((r) => setTimeout(r, 60));
     try {
       const id = st.work.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, st.w, st.h);
-      const t0 = performance.now();
       const res = PipaDetector.detect(id, detectOptions());
       if (res.error) {
         showMsg('Ukuran pipa tidak terdeteksi. Buka Pengaturan lanjutan, matikan ukuran otomatis, dan atur ukuran pipa.');
       } else {
         st.auto = res.circles; st.removed = new Set(); st.added = []; st.undo = [];
-        st.radius = res.radius; st.counted = true; st.ms = performance.now() - t0;
+        st.radius = res.radius; st.counted = true;
         // koreksi warna cahaya (sore, lampu kuning/putih) diberi tahu supaya hasilnya bisa dipahami
         const L = res.light;
         const lk = L ? Math.max(Math.abs(L.lr || 0), Math.abs(L.lb || 0)) : 0;
@@ -275,12 +273,6 @@
   // dilatih, ambang 0,35-0,45 memberi hitungan paling dekat dengan jumlah sebenarnya.
   function mlConf() { return Math.max(0.05, 0.8 * (1 - +el.sens.value / 100)); }
 
-  function backendLabel(i) {
-    if (!i) return '';
-    if (i.backend === 'webgpu') return 'GPU HP';
-    return i.threads > 1 ? 'CPU HP, ' + i.threads + ' inti' : 'CPU HP';
-  }
-
   function mlErrorText(e) {
     const c = e && e.code;
     if (c === 'missing') return 'Model belum dipasang. Taruh berkas pipa.onnx di folder model (lihat model/README.md), lalu buka ulang halaman ini.' + (st.kind === 'coated' ? ' Sementara itu pilih Cara hitung: Warna.' : '');
@@ -310,18 +302,15 @@
     if (PipaML.loaded && PipaML.info.want === dev) { mlReady(); return Promise.resolve(PipaML.info); }
     if (mlPrep && mlPrep.dev === dev) return mlPrep.p;
     setMlStatus('Menyiapkan model');
-    const p = PipaML.load({
+    const mulai = performance.now(), p = PipaML.load({
       device: dev,
-      onProgress: (f) => setMlStatus('Mengunduh model ' + Math.round(f * 100) + '%')
+      onProgress: (f) => { if (performance.now() - mulai > 800) setMlStatus('Mengunduh model ' + Math.round(f * 100) + '%'); }      // hanya tampil kalau unduhannya terasa
     }).then((i) => { mlReady(); return i; }, (e) => { setMlStatus(mlShortError(e), 'bad'); throw e; })
       .finally(() => { if (mlPrep && mlPrep.p === p) mlPrep = null; });
     mlPrep = { dev, p };
     return p;
   }
-  function mlReady() {
-    const i = PipaML.info;
-    setMlStatus('Model siap, berjalan di ' + backendLabel(i) + '. Foto tidak dikirim ke mana pun.', 'ok');
-  }
+  function mlReady() { setMlStatus('Model siap', 'ok'); }
 
   async function runML() {
     hideMsg(); setBusy(true);
@@ -345,7 +334,7 @@
       st.removed = new Set(); st.added = []; st.undo = [];
       const rs = st.auto.map((c) => c.r).sort((a, b) => a - b);
       st.radius = rs.length ? rs[rs.length >> 1] : null;
-      st.counted = true; st.ms = res.ms; st.mlUsed = backendLabel(PipaML.info);
+      st.counted = true;
       if (!st.auto.length) {
         showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas, atau pilih potongan foto 2 × 2 bila pipanya kecil.');
       }
@@ -394,12 +383,6 @@
     return 'Perhitungan video gagal, kemungkinan memori HP tidak cukup. Tutup aplikasi lain, atau pakai video yang lebih pendek.';
   }
 
-  function rincianWaktu(R) {
-    const d = (ms) => (ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }), w = R.waktu;
-    return 'Rincian waktu (detik): menyiapkan ' + d(w.pilih) + ', model ' + d(w.model) + ', menunggu video ' + d(w.baca) + ', menyusun peta ' + d(w.peta) + ', memeriksa peta ' + d(w.periksa) +
-      (w.kotak ? ', merapikan kotak ' + d(w.kotak) : '') + (w.simpan ? ', membuat video ' + d(w.simpan) : '') + '. ' + R.frames.length + ' potongan video.';
-  }
-
   async function runVideo() {
     const V = st.vid, batal = V.batal = { ya: false };
     hideMsg(); pesanVideo(''); tutupPemutar(); setBusy(true); el.btnBatal.hidden = false; el.vidOpen.disabled = el.btnMp4.disabled = true;
@@ -415,8 +398,7 @@
       if (V.R) V.R.tutup();
       V.R = R; st.src = R.peta; st.roi = null; st.tool = null; resetResults(false); setZoom(1, 0, 0); buildWork();
       st.auto = R.pipa.slice(); st.radius = R.pipa.length ? R.pipa[0].r : null;
-      st.counted = true; st.ms = R.ms; st.mlUsed = backendLabel(PipaML.info);
-      el.vidEl.src = V.v.url; el.waktu.textContent = rincianWaktu(R); R.rapi.then(() => { if (st.vid === V && V.R === R) el.waktu.textContent = rincianWaktu(R); });
+      st.counted = true; el.vidEl.src = V.v.url;
       if (R.terpotong) showMsg('Videonya panjang, jadi hanya ' + Math.round(R.frames[R.frames.length - 1].t) + ' detik pertama yang dihitung. Untuk tumpukan besar, rekam beberapa video pendek.');
       else if (R.kamera < 0.8 * R.frames.length) showMsg('Sebagian video tidak bisa disambung ke peta (' + (R.frames.length - R.kamera) + ' dari ' + R.frames.length + ' potongan). Periksa apakah ada bagian tumpukan yang belum masuk.');
     } catch (e) {
@@ -486,8 +468,8 @@
 
   el.btnMp4.addEventListener('click', async () => {
     const V = st.vid; if (!V || !V.R || st.busy) return;
-    const n = total(), note = el.note.value.trim(), kunci = JSON.stringify([daftarPipa(), note, st.kind]), mb = (b) => (b.size / 1048576).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' MB';
-    const unduh = (h) => { download(h.blob, 'hitung-pipa-' + n + slug(note) + '-' + stamp() + '.' + h.ext); pesanVideo('Video tersimpan (' + mb(h.blob) + '). Cari di folder Download atau galeri HP.'); };
+    const n = total(), note = el.note.value.trim(), kunci = JSON.stringify([daftarPipa(), note, st.kind]);
+    const unduh = (h) => { download(h.blob, 'hitung-pipa-' + n + slug(note) + '-' + stamp() + '.' + h.ext); pesanVideo('Video tersimpan di folder Download.'); };
     if (V.hasilVideo && V.hasilVideo.kunci === kunci) { unduh(V.hasilVideo); return; }       // belum ada yang berubah: tidak perlu dibuat lagi
     pesanVideo(''); if (!await tungguKotak(el.btnMp4) || st.busy) return;
     const batal = V.simpan = { ya: false }; st.busy = true; el.btnRun.disabled = el.vidOpen.disabled = el.btnMp4.disabled = true;
@@ -502,7 +484,7 @@
         onProgress: (f) => { const p = Math.round(f * 100); el.vidMaju.value = p; el.btnMp4.textContent = 'Menyimpan ' + p + '%'; },
         onGambar: (c, w, h2, m) => { x.drawImage(c, 0, 0, w, h2, 0, 0, el.vidCv.width, el.vidCv.height); el.vidN.textContent = m + ' pipa'; }
       });
-      V.hasilVideo = { blob: h.blob, ext: h.ext, kunci }; V.R.waktu.simpan = h.ms; el.waktu.textContent = rincianWaktu(V.R); unduh(V.hasilVideo);
+      V.hasilVideo = { blob: h.blob, ext: h.ext, kunci }; V.R.waktu.simpan = h.ms; unduh(V.hasilVideo);
     } catch (e) {
       if (st.vid === V) pesanVideo(e && e.code === 'batal' ? '' : e && e.code === 'takbisa' ? 'Browser ini belum bisa membuat video. Coba buka dengan Chrome versi terbaru.' : 'Video gagal disimpan, kemungkinan memori HP tidak cukup. Tutup aplikasi lain, lalu coba lagi.');
     } finally {
@@ -549,22 +531,17 @@
   function total() { return st.auto.length - st.removed.size + st.added.length; }
 
   function updateTally() {
-    el.count.textContent = String(total());
-    if (!st.counted) { el.detail.textContent = 'Belum dihitung'; if (!st.busy) el.btnRun.textContent = st.vid ? 'Hitung dari video' : 'Hitung pipa'; return; }
-    const dalam = st.auto.filter((c, i) => c.fill && !st.removed.has(i)).length;
-    const parts = [st.auto.length + (st.vid ? ' di peta' : ' terdeteksi') + (dalam ? ' (' + dalam + ' masuk ke dalam)' : '')];
-    if (st.added.length) parts.push('+' + st.added.length + ' ditambah');
-    if (st.removed.size) parts.push('−' + st.removed.size + ' dihapus');
-    let txt = parts.join(', ');
-    if (!usesML() && st.lightFixed) {
-      txt += st.lightFixed === 'kuat' ? '. Warna cahaya dikoreksi kuat, pastikan warna yang dipilih benar' : '. Warna cahaya dikoreksi';
+    const n = total(), ubah = [], info = [];
+    if (st.counted) {                        // keterangan hanya bila ada yang diubah tangan atau perlu diperiksa
+      if (st.added.length) ubah.push('+' + st.added.length + ' ditambah');
+      if (st.removed.size) ubah.push('−' + st.removed.size + ' dihapus');
+      if (ubah.length) info.push(ubah.join(', '));
+      if (st.vid && st.vid.R && st.vid.R.lain >= 5) info.push(st.vid.R.lain + ' pipa di blok lain tidak dihitung');
+      if (!usesML() && st.lightFixed === 'kuat') info.push('Warna cahaya dikoreksi kuat, periksa pilihan warnanya');
     }
-    if (usesML() && st.mlUsed && st.ms != null) {
-      txt += '. ' + (st.ms / 1000).toLocaleString('id-ID', { maximumFractionDigits: 1 }) + ' detik di ' + st.mlUsed;
-    }
-    if (st.vid && st.vid.R && st.vid.R.lain) txt += '. ' + st.vid.R.lain + ' pipa di blok lain tidak dihitung';
-    if (st.vid) txt += '. Cocokkan nomor di peta dengan tumpukannya';
-    el.detail.textContent = txt;
+    el.count.textContent = String(n); el.tally.hidden = !st.counted && !n;
+    el.detail.textContent = info.join('. '); el.detail.hidden = !info.length;
+    if (!st.counted) { if (!st.busy) el.btnRun.textContent = st.vid ? 'Hitung dari video' : 'Hitung pipa'; return; }
     if (!st.busy) el.btnRun.textContent = 'Hitung ulang';
     if (st.vid && st.vid.R && el.vidEl.paused) gambarPemutar();       // pipa ditambah atau dihapus: kotak di video ikut berubah
   }
@@ -840,7 +817,7 @@
     const bare = usesML();           // tampilan untuk model ML (pipa polos, atau berpelindung cara Model ML)
     const vid = !!st.vid, peta = vid && !!st.vid.R;
     el.stage.classList.toggle('peta', peta);
-    el.vidNote.hidden = !vid || peta; el.vidBox.hidden = !peta; el.waktu.hidden = el.btnMp4.hidden = !peta; if (!peta) pesanVideo('');
+    el.vidBox.hidden = el.btnMp4.hidden = !peta; if (!peta) pesanVideo('');
     el.tilesRow.hidden = el.resRow.hidden = vid;
     el.toolsBox.hidden = vid && !peta;
     el.methodBox.hidden = st.kind !== 'coated' || vid;
@@ -864,9 +841,10 @@
     const needColor = !bare && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = vid && !peta ? (st.vid.titik ? HINTS.vidPilih : HINTS.vid)
       : st.tool === 'area' ? (st.roi ? HINTS.areaEdit : vid ? HINTS.vidArea : HINTS.area)
-      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.work ? HINTS.idle : '';
+      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : '';
     el.btnUndo.hidden = !st.undo.length;
     el.btnClearArea.hidden = !st.roi;
+    el.hintRow.hidden = !el.hint.textContent && el.btnUndo.hidden && el.btnClearArea.hidden;
     renderChips();
   }
 
@@ -915,13 +893,12 @@
       const li = document.createElement('li');
       const n = document.createElement('span'); n.className = 'n'; n.textContent = h.n;
       const t = document.createElement('span'); t.className = 't';
-      t.textContent = (h.k === 'bare' ? 'Polos. ' : h.k === 'coated' ? 'Berpelindung. ' : '') + (h.v ? 'Video. ' : '') + (h.note || 'Tanpa catatan');
+      t.textContent = [h.k === 'bare' ? 'Polos' : h.k === 'coated' ? 'Berpelindung' : '', h.v ? 'Video' : '', h.note].filter(Boolean).join('. ');
       const m = document.createElement('span'); m.className = 'm';
       m.textContent = new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
       li.append(n, t, m); el.histList.appendChild(li);
     });
-    el.btnCsv.hidden = el.btnClear.hidden = !a.length;
-    if (!a.length) { const li = document.createElement('li'); li.textContent = 'Belum ada hasil tersimpan.'; el.histList.appendChild(li); }
+    el.hist.hidden = !a.length;
   }
 
   el.btnSave.addEventListener('click', () => {
@@ -1052,7 +1029,7 @@
   /* ---------- mulai ---------- */
 
   el.kinds.forEach((r) => { r.checked = r.value === st.kind; });
-  refreshUI(); renderHist(); el.hist.hidden = false;
+  refreshUI(); renderHist();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
