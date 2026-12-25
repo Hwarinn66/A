@@ -1,6 +1,6 @@
 # Model pipa
 
-Folder ini berisi model machine learning untuk mode **Polos** dan **Berpelindung, cara Model ML**.
+Folder ini berisi model machine learning untuk menghitung semua pipa: berpelindung, polos, atau campuran.
 Situs memakai berkas **`model/pipa.onnx`**.
 
 ## Model yang terpasang sekarang
@@ -9,10 +9,10 @@ Situs memakai berkas **`model/pipa.onnx`**.
 - Dilatih dari 7 foto: `pipa_oranye_001`-`003` (berpelindung, 411 kotak) dan `pipa_001`-`004` (polos, 1.406 kotak).
 - 120 epoch, augmentasi miring, geser, skala 0,4-1,6, terang-gelap, dan warna.
 - Uji pada foto yang tidak ikut dilatih (model uji dengan 5 foto): berpelindung 140 dari 140, polos 168 dari 170.
-- `ml.js` membuang kotak yang ukurannya di bawah 0,5x atau di atas 1,8x ukuran umum (tanah, palang, celah antarpipa).
+- `ml.js` membuang kotak yang bukan pipa (tanah, palang, celah antarpipa, tulisan), tetapi menerima pipa berukuran lain di tumpukan campuran. Aturannya di fungsi `saring`.
 - Model dibuat dengan Ultralytics, yang berlisensi AGPL-3.0.
 
-Untuk melatih ulang dengan data baru, gabungkan foto dan label lama dengan yang baru, lalu ikuti langkah di bawah dengan `imgsz=960`.
+Pipa berpelindung dan polos dilatih bersama dalam satu kelas `pipa`, tidak dipisah. Untuk melatih ulang dengan data baru, gabungkan foto dan label lama dengan yang baru, lalu ikuti langkah di bawah dengan `imgsz=960`.
 
 Model dijalankan di HP pengguna (GPU HP lewat WebGPU, atau CPU HP lewat WebAssembly).
 Tidak ada server, dan foto tidak dikirim ke mana pun.
@@ -28,7 +28,7 @@ Tidak ada server, dan foto tidak dikirim ke mana pun.
 
 3. Ganti nama `best.onnx` menjadi **`pipa.onnx`**, lalu unggah ke folder `model/` di repository ini.
 4. Naikkan angka `VERSI` di `sw.js` (mis. `hitung-pipa-v8` menjadi `hitung-pipa-v9`), lalu unggah juga.
-5. Buka situs di HP, pilih **Polos**. Tulisan "Model siap, berjalan di GPU HP" atau "CPU HP" berarti model sudah terpasang.
+5. Buka situs di HP dan pilih foto. Tulisan "Model siap" berarti model sudah terpasang.
 
 Tidak perlu mengubah kode. Nama kelas dan ukuran masukan (`imgsz`) dibaca langsung dari berkas ONNX.
 
@@ -55,7 +55,7 @@ best.export(format='onnx', imgsz=960, max_det=1000)
 - **`max_det=1000`** penting untuk YOLO26, karena model YOLO26 berhenti di jumlah deteksi ini. Tumpukan berisi ratusan pipa bisa terpotong kalau dibiarkan 300.
 - Jangan pakai `half=True` atau `int8=True`. Biarkan `dynamic` dan `nms` bawaan.
 - Ukuran berkas: model `n` sekitar 10 MB, model `s` sekitar 36 MB. Unggah lewat halaman GitHub hanya bisa sampai 25 MB per berkas. Berkas yang lebih besar diunggah dengan `git push` atau GitHub Desktop.
-- Model diunduh sekali ke HP saat mode Polos pertama kali dipakai, lalu tersimpan untuk dipakai tanpa sinyal. Kalau `pipa.onnx` diganti, HP mengambil versi baru begitu ada sinyal.
+- Model diunduh sekali ke HP saat pertama kali menghitung, lalu tersimpan untuk dipakai tanpa sinyal. Kalau `pipa.onnx` diganti, HP mengambil versi baru begitu ada sinyal.
 
 ## Format yang dikenali
 
@@ -70,7 +70,7 @@ isi `classes` saat memanggil `PipaML.detect` di `app.js`.
 
 Nama berkas model bisa diganti di bagian atas `ml.js` (`CFG.model`).
 
-## Pengaturan di situs (mode Polos)
+## Pengaturan di situs
 
 Di **Pengaturan lanjutan**:
 

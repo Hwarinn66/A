@@ -7,9 +7,9 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 | Berkas | Fungsi |
 |---|---|
 | `index.html`, `style.css` | Halaman dan tampilan |
-| `app.js` | Antarmuka: foto, pilih warna, batasi area, tambah/hapus pipa, riwayat |
-| `detector.js` | Algoritma deteksi pipa berpelindung (JavaScript murni, tanpa library) |
-| `ml.js` | Deteksi pipa polos dengan model machine learning, dijalankan di GPU atau CPU HP |
+| `app.js` | Antarmuka: foto, batasi area, tambah/hapus pipa, riwayat |
+| `ml.js` | Deteksi semua pipa (berpelindung, polos, atau campuran) dengan model machine learning, dijalankan di GPU atau CPU HP |
+| `detector.js` | Cara cadangan: mencari pipa berpelindung dari warnanya (JavaScript murni, tanpa library) |
 | `video.js`, `peta.js` | Hitung dari video: mengambil frame, menyusun peta tumpukan, memberi nomor tiap pipa |
 | `putar.js` | Memutar video dengan kotak bernomor dan menyimpannya jadi MP4 |
 | `alat/` | Sumber C untuk hitungan berat di `peta.js` dan skrip pemasangnya. Tidak dibuka oleh situs |
@@ -38,19 +38,22 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 ## Cara memakai
 
 1. Ambil foto tumpukan dari depan, tegak lurus ke ujung pipa.
-2. Pilih **Jenis pipa**: **Berpelindung** (ujung pipa bertutup warna) atau **Polos** (tanpa pelindung). Untuk pipa berpelindung pilih juga **Cara hitung**: **Model ML** (bawaan) atau **Warna** (cara klasik di bawah). Pilihan ini diingat untuk kunjungan berikutnya.
-3. Untuk pipa berpelindung, pilih **Warna pelindung**:
-   - **Pilih warna** (bawaan): ketuk warna pelindung yang ada di tumpukan, yaitu **Oranye**, **Kuning**, **Hijau**, **Biru**, **Ungu**, atau **Hitam/coklat**. Boleh lebih dari satu untuk tumpukan campuran. Pilihan ini diingat.
-   - **Otomatis** (bawaan): semua benda berwarna jenuh dianggap pelindung, ditambah bagian pelindung yang lebih pucat (tersinari langit, berembun) asalkan ronanya sama dan menyambung.
-   - **Dari foto**: ketuk satu pelindung di foto untuk mengambil warnanya, untuk warna di luar keenam warna tadi.
-   - Kalau latar punya benda berwarna sama (palang kuning, lantai merah), pakai **Batasi area**.
-   - **Batasi area**: seret di foto untuk membuat kotak. Kotak bisa digeser dari bagian dalamnya, dan ukurannya diubah dari sudut atau sisinya. Hasil dihitung ulang otomatis setiap kotak berubah. **Hapus area** mengembalikan hitungan ke seluruh foto.
-   - Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
-4. Ketuk **Hitung pipa**.
-5. Periksa lingkaran di foto. Garis penuh berarti pipa terdeteksi dari tepinya. Garis putus-putus berarti pipa yang masuk ke dalam, ditemukan dari celah di antara pipa lain. Pipa yang terpotong tepi foto tetap dihitung bila kira-kira separuhnya masuk foto.
-6. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah ketuk bisa dibatalkan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**.
+2. Ketuk **Hitung pipa**. Pipa berpelindung dan polos dihitung sekaligus, jadi jenisnya tidak perlu dipilih.
+3. Kalau ada benda lain yang ikut terhitung, pakai **Batasi area**: seret di foto untuk membuat kotak. Kotak bisa digeser dari bagian dalamnya, dan ukurannya diubah dari sudut atau sisinya. Hasil dihitung ulang otomatis setiap kotak berubah. **Hapus area** mengembalikan hitungan ke seluruh foto.
+4. Periksa lingkaran di foto. Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
+5. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah ketuk bisa dibatalkan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**. Pipa yang ditambah mengikuti ukuran pipa terdekat.
 
-## Warna pelindung dan kondisi cahaya
+## Cara cadangan: Warna pelindung
+
+Di **Pengaturan lanjutan → Cara hitung** ada cara lama yang mencari pipa dari warna pelindungnya. Cara ini **tidak menghitung pipa polos**, jadi hanya untuk tumpukan yang semuanya berpelindung. Pilihannya tidak diingat: setiap halaman dibuka, cara hitungnya kembali ke **Model ML**.
+
+- **Pilih warna**: ketuk warna pelindung yang ada di tumpukan, yaitu **Oranye**, **Kuning**, **Hijau**, **Biru**, **Ungu**, atau **Hitam/coklat**. Boleh lebih dari satu untuk tumpukan campuran. Pilihan ini diingat.
+- **Otomatis** (bawaan): semua benda berwarna jenuh dianggap pelindung, ditambah bagian pelindung yang lebih pucat (tersinari langit, berembun) asalkan ronanya sama dan menyambung.
+- **Dari foto**: ketuk satu pelindung di foto untuk mengambil warnanya, untuk warna di luar keenam warna tadi.
+- Kalau latar punya benda berwarna sama (palang kuning, lantai merah), pakai **Batasi area**.
+- Garis penuh berarti pipa terdeteksi dari tepinya. Garis putus-putus berarti pipa yang masuk ke dalam, ditemukan dari celah di antara pipa lain. Pipa yang terpotong tepi foto tetap dihitung bila kira-kira separuhnya masuk foto.
+
+### Warna pelindung dan kondisi cahaya
 
 Keenam warna bawaan diukur dari foto pelindung asli di gudang. Supaya tetap terbaca di kondisi yang berbeda,
 mode **Pilih warna** melakukan tiga hal di HP sebelum menghitung:
@@ -111,7 +114,7 @@ Batasannya: video aslinya baru dua, keduanya pelindung oranye, dan aturan di `pe
 
 ## Model machine learning
 
-Mode **Polos** dan **Berpelindung, cara Model ML** memakai model YOLO11n (`model/pipa.onnx`) yang dijalankan di HP pengguna:
+Semua pipa dihitung dengan satu model YOLO11n (`model/pipa.onnx`) yang dijalankan di HP pengguna:
 
 - **GPU HP** lewat WebGPU bila browser mendukung (Chrome Android versi baru, Safari iOS 26).
 - **CPU HP** lewat WebAssembly bila tidak, di latar belakang supaya halaman tidak macet. `sw.js` menambahkan header isolasi supaya CPU boleh memakai beberapa inti sekaligus (berlaku mulai kunjungan kedua).
@@ -124,7 +127,18 @@ Uji jujur sebelum model akhir dilatih: 2 foto disisihkan dan tidak ikut dilatih,
 | Berpelindung oranye | 140 | 140 |
 | Polos | 170 | 168 |
 
-Sensitivitas 50% sama dengan ambang keyakinan 0,40. Status model tampil di bawah pilihan jenis pipa; prosesor yang dipakai bisa dilihat di konsol browser: `PipaML.info`.
-Area hitung, tambah/hapus pipa, simpan hasil, dan unduh gambar bekerja sama di semua mode.
+Sensitivitas 50% sama dengan ambang keyakinan 0,40. Status model tampil di bawah foto; prosesor yang dipakai bisa dilihat di konsol browser: `PipaML.info`.
+Area hitung, tambah/hapus pipa, simpan hasil, dan unduh gambar bekerja sama di semua cara hitung.
 
-Batasan model sekarang: datanya baru 7 foto yang diambil lurus dari depan dengan jarak sedang. Foto yang sangat dekat, sangat miring, warna pelindung selain oranye, atau cahaya sore belum pernah dilihat model; untuk itu tambah data dan latih ulang (lihat [`model/README.md`](model/README.md)). Cara **Warna** tetap tersedia sebagai cadangan.
+### Tumpukan campuran
+
+Dulu kotak yang ukurannya di luar 0,5 sampai 1,8 kali ukuran umum selalu dibuang, sehingga pipa kecil atau besar di tumpukan campuran ikut hilang. Sekarang kotak seperti itu diterima bila berperilaku seperti pipa: bulat, ada sedikitnya 3 yang seukuran dan salah satunya bersebelahan, tidak saling menumpuk, dan menyambung ke tumpukan. Hasil di 16 foto berlabel, sensitivitas 50%, foto utuh:
+
+| | Saringan lama | Saringan baru |
+|---|---|---|
+| 7 foto seragam (1.817 pipa): pipa benar / deteksi salah | 1.811 / 30 | 1.813 / 30 |
+| 9 foto campuran (4.717 pipa): pipa benar / deteksi salah | 2.142 / 219 | 2.274 / 227 |
+
+Tujuh foto seragam itu ikut dilatih ke model, sembilan foto campuran tidak. Saringan bukan lagi penghambat utama di foto campuran; sisanya terlewat karena modelnya belum pernah dilatih dengan pipa sekecil atau sewarna itu. Hitungan dari **video** masih menganggap semua pipa satu ukuran, jadi tumpukan beda ukuran dihitung lewat foto.
+
+Batasan model sekarang: datanya baru 7 foto yang diambil lurus dari depan dengan jarak sedang. Foto yang sangat dekat, sangat miring, warna pelindung selain oranye, atau cahaya sore belum pernah dilihat model; untuk itu tambah data dan latih ulang (lihat [`model/README.md`](model/README.md)). Cara **Warna pelindung** tetap tersedia sebagai cadangan.

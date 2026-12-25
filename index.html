@@ -47,36 +47,7 @@
     </section>
 
     <section id="panel" class="panel" hidden>
-      <div class="kind">
-        <p class="cap" id="kindCap">Jenis pipa</p>
-        <fieldset class="seg" aria-labelledby="kindCap">
-          <legend>Jenis pipa</legend>
-          <label><input type="radio" name="kind" value="coated" checked><span>Berpelindung</span></label>
-          <label><input type="radio" name="kind" value="bare"><span>Polos</span></label>
-        </fieldset>
-        <p id="mlStatus" class="mlstatus" aria-live="polite" hidden></p>
-      </div>
-
-      <div id="methodBox">
-        <p class="cap" id="methodCap">Cara hitung</p>
-        <fieldset class="seg" aria-labelledby="methodCap">
-          <legend>Cara hitung</legend>
-          <label><input type="radio" name="method" value="ml" checked><span>Model ML</span></label>
-          <label><input type="radio" name="method" value="warna"><span>Warna</span></label>
-        </fieldset>
-      </div>
-
-      <div id="colorBox">
-        <p class="cap" id="colorCap">Warna pelindung</p>
-        <fieldset class="seg" aria-labelledby="colorCap">
-          <legend>Warna pelindung</legend>
-          <label><input type="radio" name="color" value="preset"><span>Pilih warna</span></label>
-          <label><input type="radio" name="color" value="auto" checked><span>Otomatis</span></label>
-          <label><input type="radio" name="color" value="samples"><span>Dari foto</span></label>
-        </fieldset>
-        <div id="swatches" class="swatches" role="group" aria-label="Warna pelindung di tumpukan, boleh lebih dari satu"></div>
-        <div id="chips" class="chips" hidden></div>
-      </div>
+      <p id="mlStatus" class="mlstatus" aria-live="polite" hidden></p>
 
       <div class="tools" role="group" aria-label="Alat di atas foto">
         <button type="button" class="tool" data-tool="area">Batasi area</button>
@@ -137,6 +108,25 @@
       <details class="adv">
         <summary>Pengaturan lanjutan</summary>
         <div class="adv-body">
+          <div id="methodBox">
+            <p class="cap" id="methodCap">Cara hitung</p>
+            <fieldset class="seg" aria-labelledby="methodCap">
+              <legend>Cara hitung</legend>
+              <label><input type="radio" name="method" value="ml" checked><span>Model ML</span></label>
+              <label><input type="radio" name="method" value="warna"><span>Warna pelindung</span></label>
+            </fieldset>
+          </div>
+          <div id="colorBox" hidden>
+            <p class="cap" id="colorCap">Warna pelindung</p>
+            <fieldset class="seg" aria-labelledby="colorCap">
+              <legend>Warna pelindung</legend>
+              <label><input type="radio" name="color" value="preset"><span>Pilih warna</span></label>
+              <label><input type="radio" name="color" value="auto" checked><span>Otomatis</span></label>
+              <label><input type="radio" name="color" value="samples"><span>Dari foto</span></label>
+            </fieldset>
+            <div id="swatches" class="swatches" role="group" aria-label="Warna pelindung di tumpukan, boleh lebih dari satu"></div>
+            <div id="chips" class="chips" hidden></div>
+          </div>
           <div id="mlAdv" class="adv-ml" hidden>
             <label class="slider sel" id="tilesRow">
               <span>Potongan foto</span>

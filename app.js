@@ -14,7 +14,7 @@
     autoSize: $('#autoSize'), sizeBox: $('#sizeBox'), size: $('#size'), sizeOut: $('#sizeOut'),
     sens: $('#sens'), sensOut: $('#sensOut'), res: $('#res'),
     hist: $('#hist'), histList: $('#histList'), btnCsv: $('#btnCsv'), btnClear: $('#btnClear'),
-    kinds: Array.from(document.querySelectorAll('input[name="kind"]')), mlStatus: $('#mlStatus'),
+    mlStatus: $('#mlStatus'),
     toolsBox: $('.tools'), mlAdv: $('#mlAdv'), methodBox: $('#methodBox'),
     methods: Array.from(document.querySelectorAll('input[name="method"]')), mlTiles: $('#mlTiles'), mlDev: $('#mlDev'), autoSizeRow: $('#autoSizeRow'),
     inVid: $('#inVid'), inVidCam: $('#inVidCam'), btnVid: $('#btnVid'), btnVidCam: $('#btnVidCam'), btnVid2: $('#btnVid2'), btnBatal: $('#btnBatal'),
@@ -23,9 +23,6 @@
     tilesRow: $('#tilesRow'), resRow: $('#resRow')
   };
 
-  const KIND_KEY = 'hitung-pipa-jenis';
-  const METHOD_KEY = 'hitung-pipa-cara';
-  function savedMethod() { try { return localStorage.getItem(METHOD_KEY) === 'warna' ? 'warna' : 'ml'; } catch (e) { return 'ml'; } }
   const COLOR_KEY = 'hitung-pipa-warna';
   // pilihan warna terakhir diingat (tumpukan di gudang biasanya warnanya itu-itu saja)
   function savedColor() {
@@ -39,11 +36,11 @@
     try { localStorage.setItem(COLOR_KEY, JSON.stringify({ mode: st.colorMode === 'samples' ? 'preset' : st.colorMode, presets: st.presets })); } catch (e) { /* abaikan */ }
   }
   const color0 = savedColor();
-  function savedKind() { try { return localStorage.getItem(KIND_KEY) === 'bare' ? 'bare' : 'coated'; } catch (e) { return 'coated'; } }
 
   const st = {
-    kind: savedKind(),            // 'coated' = berpelindung, 'bare' = polos
-    method: savedMethod(),        // berpelindung: 'ml' = model ML, 'warna' = algoritma klasik berdasarkan warna
+    // 'ml' = model ML, menghitung pipa berpelindung dan polos sekaligus. 'warna' = cadangan yang hanya mengenali
+    // pelindung; sengaja tidak diingat, supaya pipa polos tidak terlewat pada foto berikutnya
+    method: 'ml',
     src: null, srcUrl: null, work: null, w: 0, h: 0,
     colorMode: color0.mode, presets: color0.presets, samples: [],
     roi: null, tool: null,
@@ -264,10 +261,9 @@
     el.btnRun.textContent = b ? 'Menghitung' : (st.counted ? 'Hitung ulang' : 'Hitung pipa');
   }
 
-  /* ---------- pipa polos: model machine learning di HP ---------- */
+  /* ---------- model machine learning di HP: pipa berpelindung dan polos sekaligus ---------- */
 
-  // Pipa polos selalu memakai model; pipa berpelindung memakai model kecuali dipilih "Warna"
-  function usesML() { return !!st.vid || st.kind === 'bare' || st.method === 'ml'; }
+  function usesML() { return !!st.vid || st.method === 'ml'; }
 
   // sensitivitas 0..100% -> ambang keyakinan model. 50% = 0,40: pada foto uji yang tidak ikut
   // dilatih, ambang 0,35-0,45 memberi hitungan paling dekat dengan jumlah sebenarnya.
@@ -275,7 +271,7 @@
 
   function mlErrorText(e) {
     const c = e && e.code;
-    if (c === 'missing') return 'Model belum dipasang. Taruh berkas pipa.onnx di folder model (lihat model/README.md), lalu buka ulang halaman ini.' + (st.kind === 'coated' ? ' Sementara itu pilih Cara hitung: Warna.' : '');
+    if (c === 'missing') return 'Model belum dipasang. Taruh berkas pipa.onnx di folder model (lihat model/README.md), lalu buka ulang halaman ini. Untuk pipa berpelindung, sementara itu bisa pakai Cara hitung: Warna pelindung di Pengaturan lanjutan.';
     if (c === 'offline') return 'Model belum tersimpan di HP ini dan tidak ada sinyal. Buka halaman ini sekali dengan sinyal supaya model ikut tersimpan.';
     if (c === 'session' || c === 'runtime') return 'Model tidak bisa dijalankan di HP ini. Coba pilih Prosesor: CPU HP saja di Pengaturan lanjutan.';
     return 'Perhitungan gagal. Coba pakai potongan foto Utuh atau Prosesor: CPU HP saja di Pengaturan lanjutan.';
@@ -295,7 +291,7 @@
     el.mlStatus.hidden = !text || !usesML();
   }
 
-  // muat model di latar belakang begitu mode polos dipilih, supaya Hitung pipa langsung jalan
+  // muat model di latar belakang begitu foto dibuka, supaya Hitung pipa langsung jalan
   let mlPrep = null;
   function prepareML() {
     const dev = el.mlDev.value;
@@ -468,7 +464,7 @@
 
   el.btnMp4.addEventListener('click', async () => {
     const V = st.vid; if (!V || !V.R || st.busy) return;
-    const n = total(), note = el.note.value.trim(), kunci = JSON.stringify([daftarPipa(), note, st.kind]);
+    const n = total(), note = el.note.value.trim(), kunci = JSON.stringify([daftarPipa(), note]);
     const unduh = (h) => { download(h.blob, 'hitung-pipa-' + n + slug(note) + '-' + stamp() + '.' + h.ext); pesanVideo('Video tersimpan di folder Download.'); };
     if (V.hasilVideo && V.hasilVideo.kunci === kunci) { unduh(V.hasilVideo); return; }       // belum ada yang berubah: tidak perlu dibuat lagi
     pesanVideo(''); if (!await tungguKotak(el.btnMp4) || st.busy) return;
@@ -477,10 +473,10 @@
     pesanVideo('Biarkan halaman ini terbuka sampai selesai.');
     let kunciLayar = null; try { kunciLayar = await navigator.wakeLock.request('screen'); } catch (e) { /* layar boleh padam, abaikan */ }
     try {
-      const x = el.vidCv.getContext('2d'), D = daftarPipa(), jenis = st.kind === 'bare' ? 'Polos' : 'Berpelindung';
+      const x = el.vidCv.getContext('2d'), D = daftarPipa();
       const h = await Putar.simpan({
         el: el.vidEl, R: V.R, daftar: D, total: n, peta: petaBersih(), batal,
-        baris: [note || jenis, new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) + (note ? '  ·  ' + jenis : '')],
+        baris: [note, new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })],
         onProgress: (f) => { const p = Math.round(f * 100); el.vidMaju.value = p; el.btnMp4.textContent = 'Menyimpan ' + p + '%'; },
         onGambar: (c, w, h2, m) => { x.drawImage(c, 0, 0, w, h2, 0, 0, el.vidCv.width, el.vidCv.height); el.vidN.textContent = m + ' pipa'; }
       });
@@ -504,24 +500,12 @@
   [[el.btnVid, el.inVid], [el.btnVid2, el.inVid], [el.btnVidCam, el.inVidCam]].forEach(([b, i]) => b.addEventListener('click', () => i.click()));
   [el.inVid, el.inVidCam].forEach((i) => i.addEventListener('change', () => { loadVideo(i.files[0]); i.value = ''; }));
 
-  function setKind(k) {
-    if (k === st.kind) return;
-    st.kind = k;
-    try { localStorage.setItem(KIND_KEY, k); } catch (e) { /* abaikan */ }
-    el.kinds.forEach((r) => { r.checked = r.value === k; });
-    if (st.vid) { refreshUI(); return; }          // dari video: modelnya sama, hanya catatan jenisnya yang berubah
-    hideMsg(); resetResults(false); st.tool = null;
-    refreshUI(); render();
-    if (usesML() && st.work) prepareML().catch(() => {});
-  }
-  el.kinds.forEach((r) => r.addEventListener('change', () => { if (r.checked) setKind(r.value); }));
   el.mlDev.addEventListener('change', () => { if (usesML() && st.work) prepareML().catch(() => {}); });
   el.methods.forEach((r) => {
     r.checked = r.value === st.method;
     r.addEventListener('change', () => {
       if (!r.checked || r.value === st.method) return;
       st.method = r.value;
-      try { localStorage.setItem(METHOD_KEY, st.method); } catch (e) { /* abaikan */ }
       hideMsg(); resetResults(false); st.tool = null; st.maskCanvas = null;
       refreshUI(); render();
       if (usesML() && st.work) prepareML().catch(() => {});
@@ -720,7 +704,10 @@
   el.btnClearArea.addEventListener('click', () => { const b = st.roi; st.roi = null; areaChanged(b); });
 
   function addCircle(p) {
-    const r = st.radius || (el.autoSize.checked ? 0.02 * st.w : (+el.size.value / 100) * st.w);
+    // di tumpukan campuran ukurannya berbeda-beda: ikuti pipa terdekat
+    let dekat = null, bd = Infinity;
+    if (!st.vid) st.auto.forEach((c, i) => { if (st.removed.has(i)) return; const d = Math.hypot(c.x - p.x, c.y - p.y) - c.r; if (d < bd) { bd = d; dekat = c; } });
+    const r = (dekat && dekat.r) || st.radius || (el.autoSize.checked ? 0.02 * st.w : (+el.size.value / 100) * st.w);
     st.added.push({ x: p.x, y: p.y, r });
     st.undo.push({ t: 'add' });
     st.counted = true; updateTally(); refreshUI(); render();
@@ -814,31 +801,31 @@
   /* ---------- kontrol ---------- */
 
   function refreshUI() {
-    const bare = usesML();           // tampilan untuk model ML (pipa polos, atau berpelindung cara Model ML)
+    const ml = usesML();             // false = cara cadangan, menurut warna pelindung
     const vid = !!st.vid, peta = vid && !!st.vid.R;
     el.stage.classList.toggle('peta', peta);
     el.vidBox.hidden = el.btnMp4.hidden = !peta; if (!peta) pesanVideo('');
     el.tilesRow.hidden = el.resRow.hidden = vid;
     el.toolsBox.hidden = vid && !peta;
-    el.methodBox.hidden = st.kind !== 'coated' || vid;
-    el.colorBox.hidden = bare;
-    el.btnMask.hidden = bare;
-    el.autoSizeRow.hidden = bare;
-    el.sizeBox.hidden = bare || el.autoSize.checked;
-    el.mlAdv.hidden = !bare;
-    el.toolsBox.classList.toggle('three', bare);
-    el.mlStatus.hidden = !bare || !el.mlStatus.textContent;
+    el.methodBox.hidden = vid;
+    el.colorBox.hidden = ml;
+    el.btnMask.hidden = ml;
+    el.autoSizeRow.hidden = ml;
+    el.sizeBox.hidden = ml || el.autoSize.checked;
+    el.mlAdv.hidden = !ml;
+    el.toolsBox.classList.toggle('three', ml);
+    el.mlStatus.hidden = !ml || !el.mlStatus.textContent;
     el.sizeOut.textContent = (+el.size.value).toFixed(1) + '% lebar foto';
     el.sensOut.textContent = el.sens.value + '%';
     el.tools.forEach((b) => b.setAttribute('aria-pressed', String(st.tool === b.dataset.tool)));
     el.swatches.hidden = st.colorMode !== 'preset';
     el.swatches.querySelectorAll('.sw').forEach((b) => b.setAttribute('aria-pressed', String(st.presets.indexOf(b.dataset.c) >= 0)));
-    const pick = st.colorMode === 'samples' && !st.tool && !bare;
+    const pick = st.colorMode === 'samples' && !st.tool && !ml;
     el.cv.className = [
       st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' ? 'delmode' : pick ? 'pick' : st.z.s > 1 ? 'pan' : '',
       (st.tool === 'area' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
     ].join(' ').trim();
-    const needColor = !bare && st.colorMode === 'preset' && !st.presets.length;
+    const needColor = !ml && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = vid && !peta ? (st.vid.titik ? HINTS.vidPilih : HINTS.vid)
       : st.tool === 'area' ? (st.roi ? HINTS.areaEdit : vid ? HINTS.vidArea : HINTS.area)
       : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : '';
@@ -893,6 +880,7 @@
       const li = document.createElement('li');
       const n = document.createElement('span'); n.className = 'n'; n.textContent = h.n;
       const t = document.createElement('span'); t.className = 't';
+      // catatan lama masih menyimpan jenis pipanya (k); yang baru tidak lagi dibedakan
       t.textContent = [h.k === 'bare' ? 'Polos' : h.k === 'coated' ? 'Berpelindung' : '', h.v ? 'Video' : '', h.note].filter(Boolean).join('. ');
       const m = document.createElement('span'); m.className = 'm';
       m.textContent = new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
@@ -905,7 +893,7 @@
     if (!st.counted) { showMsg('Hitung pipa dulu, lalu simpan hasilnya.'); return; }
     hideMsg();
     const a = loadHist();
-    a.push({ t: Date.now(), n: total(), note: el.note.value.trim(), k: st.kind, v: st.vid ? 1 : 0 });
+    a.push({ t: Date.now(), n: total(), note: el.note.value.trim(), v: st.vid ? 1 : 0 });
     if (a.length > 200) a.shift();
     if (!storeHist(a)) showMsg('Riwayat tidak bisa disimpan di browser ini. Unduh gambar hasilnya sebagai catatan.');
     else { el.btnSave.textContent = 'Tersimpan'; setTimeout(() => { el.btnSave.textContent = 'Simpan hasil'; }, 1400); }
@@ -915,8 +903,9 @@
   el.btnCsv.addEventListener('click', () => {
     const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
     const jenis = (k) => k === 'bare' ? 'polos' : k === 'coated' ? 'berpelindung' : '';
-    const rows = [['waktu', 'jumlah', 'jenis', 'catatan'].join(',')].concat(loadHist().map((h) =>
-      [q(new Date(h.t).toISOString()), h.n, jenis(h.k), q(h.note || '')].join(',')));
+    const H = loadHist(), lama = H.some((h) => h.k);       // kolom jenis hanya bila masih ada catatan lama yang memilikinya
+    const rows = [['waktu', 'jumlah'].concat(lama ? 'jenis' : [], 'catatan').join(',')].concat(H.map((h) =>
+      [q(new Date(h.t).toISOString()), h.n].concat(lama ? jenis(h.k) : [], q(h.note || '')).join(',')));
     download(new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv;charset=utf-8' }), 'riwayat-hitung-pipa.csv');
   });
   el.btnClear.addEventListener('click', () => {
@@ -956,13 +945,12 @@
 
   // cara menghitung ikut tertulis di gambar, supaya hasil bisa ditelusuri
   function modeLabel() {
-    if (st.vid) return (st.kind === 'bare' ? 'Polos' : 'Berpelindung') + ' (dari video, model ML)';
-    if (st.kind === 'bare') return 'Polos (model ML)';
-    if (st.method === 'ml') return 'Berpelindung (model ML)';
+    if (st.vid) return 'Dari video, model ML';
+    if (st.method === 'ml') return 'Model ML';
     const nm = (k) => PipaDetector.PRESETS[k].nama.replace('\u200B', '');
-    if (st.colorMode === 'preset') return 'Berpelindung, warna ' + st.presets.map(nm).join(' + ');
-    if (st.colorMode === 'samples') return 'Berpelindung, warna dari foto';
-    return 'Berpelindung, warna Otomatis';
+    if (st.colorMode === 'preset') return 'Warna pelindung: ' + st.presets.map(nm).join(' + ');
+    if (st.colorMode === 'samples') return 'Warna pelindung: dari foto';
+    return 'Warna pelindung: otomatis';
   }
 
   // foto atau peta dengan lingkaran dan nomor, tanpa pegangan kotak dan dengan garis ukuran normal
@@ -1028,10 +1016,9 @@
 
   /* ---------- mulai ---------- */
 
-  el.kinds.forEach((r) => { r.checked = r.value === st.kind; });
   refreshUI(); renderHist();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
-  window.__hitungPipa = { st, run, total, setZoom, setKind, prepareML, loadVideo }; // untuk pengujian
+  window.__hitungPipa = { st, run, total, setZoom, prepareML, loadVideo }; // untuk pengujian
 })();

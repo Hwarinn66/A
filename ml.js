@@ -1,4 +1,4 @@
-/* ml.js: deteksi pipa polos (tanpa pelindung) dengan model YOLO berformat ONNX.
+/* ml.js: deteksi ujung pipa, berpelindung maupun polos, dengan model YOLO berformat ONNX.
  *
  * Model dijalankan di HP pengguna lewat ONNX Runtime Web:
  *   - GPU HP (WebGPU) bila browser mendukung, kalau tidak
@@ -299,6 +299,42 @@
     return tiles;
   }
 
+  /* Buang kotak yang bukan pipa, tanpa membuang pipa berukuran lain di tumpukan campuran.
+     Kotak seukuran umum (0,5 sampai 1,8 kali ukuran tengah) selalu diterima. Kotak yang jauh lebih besar atau
+     lebih kecil hanya diterima bila berperilaku seperti pipa: bentuknya bulat, ada sedikitnya 3 yang seukuran dan
+     salah satunya bersebelahan, tidak saling menumpuk, dan menyambung ke tumpukan. Jalan, palang, celah antarpipa,
+     dan tulisan di foto gugur di salah satu syarat itu. */
+  function saring(all) {
+    const n = all.length; if (n < 5) return all;
+    const P = all.map((b) => { const w = b.x2 - b.x1, h = b.y2 - b.y1; return { b, w, h, s: Math.sqrt(w * h), x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, bulat: Math.max(w / h, h / w) <= 1.6 }; });
+    const med = P.map((p) => p.s).sort((p, q) => p - q)[n >> 1], ok = new Uint8Array(n), antre = [];
+    P.forEach((p, i) => { if (p.s >= 0.5 * med && p.s <= 1.8 * med) { ok[i] = 1; antre.push(i); } });
+    if (antre.length === n) return all;
+    let calon = [];
+    P.forEach((p, i) => {
+      if (ok[i] || !p.bulat) return;
+      let seukuran = 1, sebelah = false, tumpuk = 0;
+      P.forEach((q, j) => {
+        const r = q.s / p.s; if (j === i || r <= 0.7 || r >= 1 / 0.7) return;
+        const iw = Math.min(p.b.x2, q.b.x2) - Math.max(p.b.x1, q.b.x1), ih = Math.min(p.b.y2, q.b.y2) - Math.max(p.b.y1, q.b.y1);
+        if (iw > 0 && ih > 0 && iw * ih > 0.35 * Math.min(p.w * p.h, q.w * q.h)) tumpuk++;
+        if (!q.bulat) return;
+        seukuran++; if (Math.hypot(p.x - q.x, p.y - q.y) <= 1.6 * Math.sqrt(p.s * q.s)) sebelah = true;
+      });
+      if (seukuran >= 3 && sebelah && tumpuk < 2) calon.push(i);
+    });
+    // menyambung ke tumpukan, berantai dari kotak yang sudah diterima
+    while (antre.length && calon.length) {
+      const p = P[antre.pop()];
+      calon = calon.filter((j) => {
+        const q = P[j], gx = Math.max(q.b.x1 - p.b.x2, p.b.x1 - q.b.x2, 0), gy = Math.max(q.b.y1 - p.b.y2, p.b.y1 - q.b.y2, 0);
+        if (Math.hypot(gx, gy) > Math.min(p.s, q.s)) return true;
+        ok[j] = 1; antre.push(j); return false;
+      });
+    }
+    return all.filter((b, i) => ok[i]);
+  }
+
   /* ---------- deteksi ---------- */
 
   /* src: <img> atau <canvas>. opsi:
@@ -358,13 +394,7 @@
       return cx >= roi.x && cx <= roi.x + roi.w && cy >= roi.y && cy <= roi.y + roi.h;
     });
     all.forEach((b) => { delete b.t; });
-    // Pipa dalam satu tumpukan ukurannya hampir sama. Kotak yang jauh lebih besar (tanah,
-    // palang, latar) atau jauh lebih kecil (celah antarpipa) dari ukuran umum dibuang.
-    if (all.length >= 5 && opt.sizeFilter !== false) {
-      const sz = all.map((b) => Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1))).sort((p, q) => p - q);
-      const med = sz[sz.length >> 1];
-      all = all.filter((b) => { const v = Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1)); return v >= 0.5 * med && v <= 1.8 * med; });
-    }
+    if (opt.sizeFilter !== false) all = saring(all);
     return { boxes: all, ms: performance.now() - t0, tiles: tiles.length };
   }
 
@@ -420,6 +450,6 @@
     get info() { return info; },
     get loaded() { return !!session; },
     config: CFG,
-    _test: { decode, nms, makeTiles, onnxMeta, parseNames }
+    _test: { decode, nms, makeTiles, saring, onnxMeta, parseNames }
   };
 })(window);

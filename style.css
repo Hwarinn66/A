@@ -200,10 +200,9 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 32px; display: grid;
   .tools { grid-template-columns: repeat(4, 1fr); }
 }
 
-/* jenis pipa dan model machine learning */
+/* status dan pengaturan model machine learning */
 .cap { margin: 0 0 6px; font-weight: 600; font-size: 14px; color: var(--ink-soft); }
-.kind { display: grid; }
-.mlstatus { margin: 8px 0 0; padding: 8px 12px; border-left: 6px solid var(--yellow); background: var(--panel); font-size: 15px; }
+.mlstatus { margin: 0; padding: 8px 12px; border-left: 6px solid var(--yellow); background: var(--panel); font-size: 15px; }
 .mlstatus.bad { border-left-color: var(--danger); }
 .mlstatus.ok { border-left-color: var(--ok); }
 .adv-ml { display: grid; gap: 14px; }

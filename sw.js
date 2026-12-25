@@ -4,10 +4,10 @@
    Naikkan VERSI setiap kali berkas situs diubah.
 
    Berkas besar (model di model/, ONNX Runtime di vendor/) tidak diunduh saat pasang.
-   Berkas itu tersimpan sendiri saat pertama kali mode pipa polos dipakai, di simpanan
+   Berkas itu tersimpan sendiri saat pertama kali menghitung, di simpanan
    terpisah yang tidak ikut terhapus ketika VERSI naik. Kalau berkasnya diganti di GitHub,
    salinan di HP ikut diperbarui saat ada sinyal. */
-const VERSI = 'hitung-pipa-v18';
+const VERSI = 'hitung-pipa-v19';
 const BESAR = 'hitung-pipa-besar';
 const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'video.js', 'peta.js', 'putar.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
