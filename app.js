@@ -56,7 +56,8 @@
     area: 'Seret di foto untuk membuat kotak area hitung.',
     areaEdit: 'Geser kotak dari bagian dalamnya. Tarik sudut atau sisinya untuk mengubah ukuran.',
     add: 'Ketuk di foto tempat pipa yang terlewat.',
-    del: 'Ketuk lingkaran yang salah untuk menghapusnya.',
+    del: 'Ketuk satu pipa untuk menghapusnya, atau lingkari banyak pipa sekaligus.',
+    delBesar: 'Ketuk satu pipa, atau lingkari banyak pipa sekaligus. Geser foto dengan dua jari.',
     pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
     preset: 'Ketuk warna pelindung yang ada di tumpukan. Boleh lebih dari satu.',
     vid: 'Ada blok lain di sebelahnya? Ketuk satu pipa di blok yang mau dihitung.',
@@ -113,11 +114,14 @@
 
   /* ---------- gambar ---------- */
 
-  function render() {
-    if (!st.work) return;
+  function lukisFoto() {
     const ctx = el.cv.getContext('2d');
     ctx.drawImage(st.work, 0, 0);
     lukisTanda(ctx);
+  }
+  function render() {
+    if (!st.work) return;
+    lukisFoto();
     lukisNomor();
   }
 
@@ -160,15 +164,17 @@
     ctx.strokeStyle = '#2BE37A';
     st.auto.forEach((c, i) => {
       if (st.removed.has(i)) return;
+      ctx.strokeStyle = laso && laso.auto.has(i) ? '#FF4D4D' : '#2BE37A';
       ctx.setLineDash(c.fill ? [lw * 2.5, lw * 1.5] : []);   // putus-putus = pipa yang masuk ke dalam
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
     });
     ctx.setLineDash([]);
     if (st.vid) nomorPeta(ctx, z);
-    ctx.strokeStyle = '#3AA0FF';
-    st.added.forEach((c) => {
+    st.added.forEach((c, i) => {
+      ctx.strokeStyle = laso && laso.added.has(i) ? '#FF4D4D' : '#3AA0FF';
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
     });
+    if (laso) lukisLaso(ctx);
   }
 
   /* ---------- nomor pipa di foto ---------- */
@@ -753,6 +759,7 @@
 
     if (ptrs.size === 2) {                       // jari kedua: batalkan aksi satu jari, mulai cubit
       if (g && g.roi0) { st.roi = g.roi0; render(); }
+      if (laso) { laso = null; render(); }
       g = null; ignoreUntilUp = true;
       const [a, b] = Array.from(ptrs.values());
       pinch = { d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, z0: { ...st.z } };
@@ -767,6 +774,8 @@
       g.roi0 = st.roi ? { ...st.roi } : null;
       g.kind = hit ? hit.kind : 'draw';
       if (hit && hit.e) g.e = hit.e;
+    } else if (st.tool === 'del') {
+      g.kind = 'laso';                           // seret = melingkari pipa yang mau dihapus; ketuk tetap menghapus satu
     } else if (st.z.s > 1) {
       g.kind = 'pan'; g.z0 = { ...st.z };       // saat diperbesar, seret = geser foto; ketuk tetap berfungsi
     }
@@ -805,6 +814,8 @@
       if (g.e.b) y1 = Math.min(st.h, Math.max(y0 + min, y1 + dy));
       st.roi = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
       render();
+    } else if (g.kind === 'laso') {
+      tarikLaso(g.p0, p);
     } else if (g.kind === 'pan') {
       setZoom(g.z0.s, g.z0.tx + sp.x - g.sp0.x, g.z0.ty + sp.y - g.sp0.y);
     }
@@ -828,6 +839,7 @@
       areaChanged(d.roi0);
       return;
     }
+    if (d.kind === 'laso' && laso) { lepasLaso(cancelled); return; }
     if (cancelled || d.moved) return;
     const p = toCanvas(ev);
     if (st.vid && !st.vid.R) ketukBlok(p);
@@ -877,11 +889,58 @@
     updateTally(); refreshUI(); render();
   }
 
+  /* ---------- hapus banyak sekaligus: pipa dilingkari dengan jari ---------- */
+
+  let laso = null;                                 // selama jari menggambar: { P: titik garisnya, auto, added: pipa di dalamnya }
+  let jadwalLaso = 0;
+
+  // berapa kali garis P mengelilingi titik (x, y); 0 = di luar. Garis yang bertumpuk atau berputar dua kali tetap terbaca
+  function putaran(x, y, P) {
+    let n = 0;
+    for (let i = 0, a = P[P.length - 1]; i < P.length; a = P[i++]) {
+      const b = P[i], sisi = (b.x - a.x) * (y - a.y) - (x - a.x) * (b.y - a.y);
+      if (a.y <= y) { if (b.y > y && sisi > 0) n++; } else if (b.y <= y && sisi < 0) n--;
+    }
+    return n;
+  }
+  function pilihLaso() {
+    const P = laso.P, X = P.map((q) => q.x), Y = P.map((q) => q.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y);
+    const kena = (c) => c.x >= x0 && c.x <= x1 && c.y >= y0 && c.y <= y1 && putaran(c.x, c.y, P) !== 0;
+    laso.auto = new Set(); laso.added = new Set();
+    st.auto.forEach((c, i) => { if (!st.removed.has(i) && kena(c)) laso.auto.add(i); });
+    st.added.forEach((c, i) => { if (kena(c)) laso.added.add(i); });
+  }
+  function tarikLaso(p0, p) {
+    if (!laso) laso = { P: [p0], auto: new Set(), added: new Set() };
+    const q = laso.P[laso.P.length - 1];
+    if (Math.hypot(p.x - q.x, p.y - q.y) < cssToCanvas(3)) return;
+    laso.P.push(p);
+    if (!jadwalLaso) jadwalLaso = requestAnimationFrame(() => { jadwalLaso = 0; if (laso) { pilihLaso(); lukisFoto(); } });
+  }
+  function lukisLaso(ctx) {
+    ctx.save(); ctx.beginPath(); laso.P.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath();
+    ctx.fillStyle = 'rgba(255,77,77,.22)'; ctx.fill(); ctx.lineJoin = 'round';
+    for (const [c, w] of [['#1B1E21', 4], ['#fff', 2]]) { ctx.strokeStyle = c; ctx.lineWidth = cssToCanvas(w); ctx.stroke(); }
+    ctx.restore();
+  }
+  function lepasLaso(batal) {
+    if (!batal) pilihLaso();
+    const { auto, added } = laso; laso = null;
+    if (!batal && auto.size + added.size) {
+      const lepas = [...added].map((i) => ({ i, c: st.added[i] }));
+      auto.forEach((i) => st.removed.add(i)); st.added = st.added.filter((c, i) => !added.has(i));
+      st.undo.push({ t: 'delBanyak', auto: [...auto], added: lepas });
+      updateTally(); refreshUI();
+    }
+    render();
+  }
+
   el.btnUndo.addEventListener('click', () => {
     const u = st.undo.pop(); if (!u) return;
     if (u.t === 'add') st.added.pop();
     else if (u.t === 'delAuto') st.removed.delete(u.i);
     else if (u.t === 'delAdded') st.added.splice(u.i, 0, u.c);
+    else if (u.t === 'delBanyak') { u.auto.forEach((i) => st.removed.delete(i)); u.added.forEach((q) => st.added.splice(q.i, 0, q.c)); }
     updateTally(); refreshUI(); render();
   });
 
@@ -971,12 +1030,12 @@
     const pick = st.colorMode === 'samples' && !st.tool && !ml;
     el.cv.className = [
       st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' ? 'delmode' : pick ? 'pick' : st.z.s > 1 ? 'pan' : '',
-      (st.tool === 'area' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
+      (st.tool === 'area' || st.tool === 'del' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
     ].join(' ').trim();
     const needColor = !ml && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = vid && !peta ? (st.vid.titik ? HINTS.vidPilih : HINTS.vid)
       : st.tool === 'area' ? (st.roi ? HINTS.areaEdit : vid ? HINTS.vidArea : HINTS.area)
-      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.banding ? HINTS.banding : st.noKecil ? HINTS.nomor : '';
+      : st.tool === 'del' && st.z.s > 1 ? HINTS.delBesar : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.banding ? HINTS.banding : st.noKecil ? HINTS.nomor : '';
     el.btnUndo.hidden = !st.undo.length;
     el.btnClearArea.hidden = !st.roi;
     el.hintRow.hidden = !el.hint.textContent && el.btnUndo.hidden && el.btnClearArea.hidden;
