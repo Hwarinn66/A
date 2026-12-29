@@ -20,7 +20,9 @@
   const CFG = {
     model: 'model/pipa.onnx',   // ganti di sini kalau nama berkas modelnya lain
     ortDir: 'vendor/ort/',      // ONNX Runtime Web (salinan lokal, supaya jalan tanpa sinyal)
-    maxCand: 4000,              // batas kandidat sebelum NMS
+    maxCand: 40000,             // batas kandidat sebelum NMS, hanya pengaman. Satu pipa bisa punya belasan kandidat,
+                                // jadi batas yang rendah membuang pipa di tumpukan yang banyak
+    kecil: [22, 9],             // potongan otomatis: sisi pipa (px di masukan model) di bawah ini -> 2 x 2, 3 x 3
     overlap: 0.25               // tumpang-tindih antar potongan foto
   };
 
@@ -260,7 +262,6 @@
      berada di dalam kotak lain (IoS), karena itu pipa yang sama. */
   function nms(boxes, iou, ios) {
     boxes.sort((p, q) => q.score - p.score);
-    if (boxes.length > CFG.maxCand * 2) boxes.length = CFG.maxCand * 2;
     const keep = [], dead = new Uint8Array(boxes.length);
     for (let i = 0; i < boxes.length; i++) {
       if (dead[i]) continue;
@@ -338,12 +339,24 @@
   /* ---------- deteksi ---------- */
 
   /* src: <img> atau <canvas>. opsi:
-     conf (0..1), iou (0..1), tiles (1, 2, 3), roi {x, y, w, h} dalam piksel src,
+     conf (0..1), iou (0..1), tiles (1, 2, 3; 0 = otomatis), roi {x, y, w, h} dalam piksel src,
      classes: daftar indeks kelas yang dihitung (kosong = semua),
      onTile(ke, jumlah): dipanggil sebelum tiap potongan diproses. */
   async function detect(src, opt) {
-    if (!session) throw err('notloaded', 'Model belum dimuat');
     opt = opt || {};
+    if (opt.tiles !== 0) return potong(src, opt);
+    // otomatis: lihat foto utuh dulu. Kalau pipanya kecil, ulangi per potongan supaya pipanya terlihat lebih besar
+    const t0 = performance.now(), a = await potong(src, Object.assign({}, opt, { tiles: 1 }));
+    const L = opt.roi ? Math.max(opt.roi.w, opt.roi.h) : Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height);
+    const s = a.boxes.map((b) => Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1)) * info.size.w / L).sort((p, q) => p - q), kecil = s.length ? s[s.length >> 2] : 0;
+    const n = !s.length ? 2 : kecil < CFG.kecil[1] ? 3 : kecil < CFG.kecil[0] ? 2 : 1;
+    if (n === 1) return a;
+    const r = await potong(src, Object.assign({}, opt, { tiles: n }));
+    r.ms = performance.now() - t0; return r;
+  }
+
+  async function potong(src, opt) {
+    if (!session) throw err('notloaded', 'Model belum dimuat');
     const conf = opt.conf != null ? opt.conf : 0.25, iou = opt.iou != null ? opt.iou : 0.5;
     const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
     const roi = opt.roi || { x: 0, y: 0, w: W, h: H };

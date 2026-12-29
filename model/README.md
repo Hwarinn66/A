@@ -75,7 +75,7 @@ Nama berkas model bisa diganti di bagian atas `ml.js` (`CFG.model`).
 Di **Pengaturan lanjutan**:
 
 - **Sensitivitas**: 50% sama dengan ambang keyakinan 0,40 (paling pas pada foto uji). Naikkan bila ada pipa yang terlewat, turunkan bila ada deteksi palsu.
-- **Potongan foto**: *Utuh* paling cepat dan cocok bila model dilatih dari foto tumpukan utuh. *2 × 2* atau *3 × 3* memotong foto menjadi beberapa bagian yang saling tumpang-tindih, sehingga pipa kecil terlihat lebih besar oleh model. Pakai hanya untuk tumpukan berisi sangat banyak pipa kecil; benda besar bisa terpecah.
+- **Potongan foto**: *Otomatis* melihat foto utuh dulu. Bila pipanya kecil di masukan model, foto dihitung ulang dalam 2 × 2 atau 3 × 3 potongan yang saling tumpang-tindih, sehingga pipa terlihat lebih besar oleh model. Hasilnya lebih teliti tapi beberapa kali lebih lama. *Utuh* paling cepat, dan *2 × 2* atau *3 × 3* memaksa jumlah potongan.
 - **Prosesor**: *Otomatis* memakai GPU HP bila browser mendukung WebGPU, dan CPU HP bila tidak. Pilih *CPU HP saja* bila hasil di GPU terasa aneh atau lambat.
 
 ## Melatih dengan potongan video

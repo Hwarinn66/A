@@ -442,7 +442,7 @@
       st.radius = rs.length ? rs[rs.length >> 1] : null;
       st.counted = true;
       if (!st.auto.length) {
-        showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas, atau pilih potongan foto 2 × 2 bila pipanya kecil.');
+        showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas, atau foto lebih dekat.');
       }
     } catch (e) {
       showMsg(mlErrorText(e));
