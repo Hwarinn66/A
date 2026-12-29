@@ -67,6 +67,14 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 32px; display: grid;
 #cv { display: block; width: 100%; height: auto; touch-action: pan-y; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 #cvNo { position: absolute; left: 0; top: 0; pointer-events: none; }
 #cvNo[hidden] { display: none; }
+/* sebelum / sesudah: garis yang digeser. Area sentuhnya selebar jari, garisnya sendiri tipis */
+.belah { position: absolute; top: 0; left: 50%; width: 44px; margin-left: -22px; cursor: ew-resize; touch-action: pan-y; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.belah::before { content: ""; position: absolute; top: 0; bottom: 0; left: 20px; width: 4px; background: var(--yellow); box-shadow: 0 0 0 1px #1B1E21; }
+.belah-ket { position: absolute; bottom: 8px; right: 30px; padding: 4px 8px; background: #1B1E21; color: #fff; font: 600 14px/1.2 system-ui, sans-serif; white-space: nowrap; pointer-events: none; }
+.belah-ket.kanan { right: auto; left: 30px; background: var(--yellow); color: #1B1E21; }
+.belah-pegang { position: absolute; top: 50%; left: 4px; width: 36px; height: 52px; margin-top: -26px; border: 2px solid #1B1E21; border-radius: var(--r); background: var(--yellow) linear-gradient(90deg, #1B1E21 0 2px, transparent 2px 6px, #1B1E21 6px 8px, transparent 8px 12px, #1B1E21 12px 14px) center / 14px 20px no-repeat; }
+.belah:focus { outline: none; }
+.belah:focus-visible .belah-pegang { outline: 3px solid #1B1E21; outline-offset: 2px; }
 #cv.lock { touch-action: none; }
 #cv.drawing { cursor: crosshair; }
 #cv.pan { cursor: grab; }
@@ -140,6 +148,7 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 32px; display: grid;
   appearance: none; min-height: 48px; padding: 0 4px; border: 2px solid var(--line); border-radius: var(--r); white-space: nowrap;
   background: var(--panel); color: var(--ink); font: 600 16px system-ui, sans-serif; cursor: pointer;
 }
+.tool.lebar { grid-column: 1 / -1; }
 .tool[aria-pressed="true"] { background: var(--steel); color: #fff; }
 .hintrow { display: flex; align-items: flex-start; gap: 8px; margin-top: -6px; }
 .hint { flex: 1; margin: 0; padding-top: 8px; min-height: 1.45em; color: var(--ink-soft); font-size: 15px; }

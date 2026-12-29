@@ -4,7 +4,7 @@
 
   const $ = (s) => document.querySelector(s);
   const el = {
-    empty: $('#empty'), stage: $('#stage'), cv: $('#cv'), cvNo: $('#cvNo'), busy: $('#busy'),
+    empty: $('#empty'), stage: $('#stage'), cv: $('#cv'), cvNo: $('#cvNo'), belah: $('#belah'), btnBanding: $('#btnBanding'), busy: $('#busy'),
     inCam: $('#inCam'), inGal: $('#inGal'), btnCam: $('#btnCam'), btnGal: $('#btnGal'), btnNew: $('#btnNew'),
     panel: $('#panel'), colorBox: $('#colorBox'), chips: $('#chips'), swatches: $('#swatches'),
     tools: Array.from(document.querySelectorAll('.tool[data-tool]')), btnMask: $('#btnMask'), hint: $('#hint'),
@@ -47,6 +47,7 @@
     auto: [], removed: new Set(), added: [], radius: null, counted: false,
     showMask: false, maskCanvas: null, busy: false,
     undo: [], z: { s: 1, tx: 0, ty: 0 },
+    banding: false, garis: 0.5,   // sebelum / sesudah: foto dibelah di garis (0..1 dari lebar bingkai)
     noKecil: 0,                   // banyaknya nomor yang belum ditampilkan karena terlalu kecil di layar
     vid: null                     // hitung dari video: { v, R (hasil), titik, batal }
   };
@@ -59,6 +60,7 @@
     pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
     preset: 'Ketuk warna pelindung yang ada di tumpukan. Boleh lebih dari satu.',
     vid: 'Ada blok lain di sebelahnya? Ketuk satu pipa di blok yang mau dihitung.',
+    banding: 'Geser garisnya. Kiri foto asli, kanan hasil hitungan. Perbesar untuk memeriksa satu pipa.',
     nomor: 'Perbesar foto untuk melihat nomor pipa yang kecil.',
     vidPilih: 'Blok dipilih. Ketuk pipa lain untuk mengganti.',
     vidArea: 'Seret di peta untuk membuat kotak. Hanya pipa di dalam kotak yang dihitung.'
@@ -104,7 +106,7 @@
   }
 
   function resetResults(full) {
-    st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = [];
+    st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = []; st.banding = false;
     if (full) { st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
     updateTally();
   }
@@ -235,18 +237,52 @@
      supaya tetap tajam saat foto diperbesar. Yang terlalu kecil untuk dibaca muncul setelah diperbesar. */
   const HURUF_MIN = 5.5;                           // px CSS
   function lukisNomor() {
-    const cv = el.cvNo, W = el.stage.clientWidth, H = el.cv.offsetHeight, ada = !st.vid && st.counted && total() > 0 && W > 0 && H > 0;
-    cv.hidden = !ada; st.noKecil = 0;
+    const cv = el.cvNo, W = el.stage.clientWidth, H = el.cv.offsetHeight, belah = st.banding;
+    const ada = (belah || !st.vid) && st.counted && total() > 0 && W > 0 && H > 0;
+    cv.hidden = !ada; el.belah.hidden = !(ada && belah); st.noKecil = 0;
     if (ada) {
-      const d = Math.min(3, window.devicePixelRatio || 1), w = Math.round(W * d), h = Math.round(H * d);
+      const d = Math.min(3, window.devicePixelRatio || 1), w = Math.round(W * d), h = Math.round(H * d), k = W / st.w * st.z.s, x = belah ? st.garis * W : 0;
       if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       cv.style.width = W + 'px'; cv.style.height = H + 'px';
       const ctx = cv.getContext('2d');
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h); ctx.setTransform(d, 0, 0, d, 0, 0);
-      st.noKecil = tulisNomor(ctx, daftarNomor(), W / st.w * st.z.s, st.z.tx, st.z.ty, W, H, HURUF_MIN, 26);
+      ctx.save();
+      if (belah) {                                 // foto asli di seluruh bingkai, lalu hasil hitungan hanya di kanan garis
+        const q = (st.src.naturalWidth || st.src.width) / st.w / k;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(st.src, -st.z.tx * q, -st.z.ty * q, W * q, H * q, 0, 0, W, H);
+        ctx.beginPath(); ctx.rect(x, 0, W - x, H); ctx.clip();
+        ctx.save(); ctx.translate(st.z.tx, st.z.ty); ctx.scale(k, k); lukisTanda(ctx); ctx.restore();
+        el.belah.style.left = x + 'px'; el.belah.style.height = H + 'px'; el.belah.setAttribute('aria-valuenow', String(Math.round(st.garis * 100)));
+      }
+      if (!st.vid) st.noKecil = tulisNomor(ctx, daftarNomor(), k, st.z.tx, st.z.ty, W, H, HURUF_MIN, 26);
+      ctx.restore();
     }
     petunjukNomor();
   }
+
+  /* ---------- sebelum / sesudah ---------- */
+
+  function geserGaris(f) { st.garis = Math.min(1, Math.max(0, f)); lukisNomor(); }
+  el.btnBanding.addEventListener('click', () => {
+    st.banding = !st.banding; st.garis = 0.5; if (st.banding) st.tool = null;
+    refreshUI(); render();
+  });
+  el.belah.addEventListener('pointerdown', (ev) => {
+    if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+    const geser = el.belah.getBoundingClientRect().left + el.belah.offsetWidth / 2 - ev.clientX;      // garis tidak melompat ke jari
+    const ikut = (e) => { if (e.pointerId !== ev.pointerId) return; const r = el.stage.getBoundingClientRect(); geserGaris((e.clientX + geser - r.left - el.stage.clientLeft) / el.stage.clientWidth); };
+    const lepas = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      el.belah.removeEventListener('pointermove', ikut); el.belah.removeEventListener('pointerup', lepas); el.belah.removeEventListener('pointercancel', lepas);
+    };
+    try { el.belah.setPointerCapture(ev.pointerId); } catch (e) { /* abaikan */ }
+    el.belah.addEventListener('pointermove', ikut); el.belah.addEventListener('pointerup', lepas); el.belah.addEventListener('pointercancel', lepas);
+  });
+  el.belah.addEventListener('keydown', (ev) => {
+    const d = { ArrowLeft: -0.05, ArrowRight: 0.05 }[ev.key]; if (!d) return;
+    ev.preventDefault(); geserGaris(st.garis + d);
+  });
 
   // petunjuk memperbesar hanya mengisi tempat yang kosong, tidak menimpa petunjuk alat yang sedang dipakai
   function petunjukNomor() {
@@ -927,6 +963,8 @@
     el.mlStatus.hidden = !ml || !el.mlStatus.textContent;
     el.sizeOut.textContent = (+el.size.value).toFixed(1) + '% lebar foto';
     el.sensOut.textContent = el.sens.value + '%';
+    if (!st.counted || !total()) st.banding = false;
+    el.btnBanding.hidden = !st.counted || !total(); el.btnBanding.setAttribute('aria-pressed', String(st.banding));
     el.tools.forEach((b) => b.setAttribute('aria-pressed', String(st.tool === b.dataset.tool)));
     el.swatches.hidden = st.colorMode !== 'preset';
     el.swatches.querySelectorAll('.sw').forEach((b) => b.setAttribute('aria-pressed', String(st.presets.indexOf(b.dataset.c) >= 0)));
@@ -938,7 +976,7 @@
     const needColor = !ml && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = vid && !peta ? (st.vid.titik ? HINTS.vidPilih : HINTS.vid)
       : st.tool === 'area' ? (st.roi ? HINTS.areaEdit : vid ? HINTS.vidArea : HINTS.area)
-      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.noKecil ? HINTS.nomor : '';
+      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.banding ? HINTS.banding : st.noKecil ? HINTS.nomor : '';
     el.btnUndo.hidden = !st.undo.length;
     el.btnClearArea.hidden = !st.roi;
     el.hintRow.hidden = !el.hint.textContent && el.btnUndo.hidden && el.btnClearArea.hidden;
@@ -954,7 +992,7 @@
   });
   buildSwatches();
   el.tools.forEach((b) => b.addEventListener('click', () => {
-    st.tool = st.tool === b.dataset.tool ? null : b.dataset.tool; refreshUI(); render();
+    st.tool = st.tool === b.dataset.tool ? null : b.dataset.tool; st.banding = false; refreshUI(); render();
   }));
   el.btnMask.addEventListener('click', () => {
     st.showMask = !st.showMask; el.btnMask.setAttribute('aria-pressed', String(st.showMask)); render();
