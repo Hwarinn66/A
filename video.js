@@ -184,9 +184,9 @@
       W.postMessage({ jenis: 'isi', kotak });
       const m = await tungguPesan(); waktu.periksa = performance.now() - t;
       const R = { peta: kanvas(m.peta), pipa: m.pipa, bidang: m.bidang, frames: info, baris: m.baris, lain: m.lain, kamera: m.kamera, terpotong, ms: performance.now() - t0, waktu, skala, gerak: null };
-      // jumlahnya sudah ada; letak kotak untuk video dirapikan menyusul di latar belakang
+      // jumlahnya sudah ada; letak kotak untuk video menyusul
       t = performance.now(); selesai = true;
-      R.rapi = new Promise((ok) => { rapi = (g) => { rapi = null; W.terminate(); if (g) { R.gerak = { H: g.H, X: g.X, f: g.f }; waktu.kotak = performance.now() - t; } ok(R.gerak); }; W.onerror = () => rapi && rapi(null); });
+      R.rapi = new Promise((ok) => { rapi = (g) => { rapi = null; W.terminate(); if (g) { R.gerak = { H: g.H, X: g.X, K: g.K, T: g.T }; waktu.kotak = performance.now() - t; } ok(R.gerak); }; W.onerror = () => rapi && rapi(null); });
       R.tutup = () => { if (rapi) rapi(null); };
       return R;
     } finally { if (!selesai) W.terminate(); }

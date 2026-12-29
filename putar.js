@@ -7,7 +7,7 @@
 
   /* ---------- mengikuti gerak kamera di antara dua potongan video ----------
    *
-   * Letak kamera diketahui persis hanya di potongan yang dipakai menghitung (4-6 per detik), padahal video punya 30
+   * Letak kotak diketahui hanya di potongan yang dipakai menghitung (4-6 per detik), padahal video punya 30
    * gambar per detik dan tangan selalu sedikit goyang. Jadi gambar yang sedang tampil dicocokkan langsung dengan
    * potongan sebelum dan sesudahnya: dicari homografi yang membuat keduanya berimpit (Lucas-Kanade, dari gambar
    * kasar ke halus). Yang dibandingkan hanya beberapa ribu piksel bercorak di daerah pipa. */
@@ -104,74 +104,101 @@
   /* ---------- kotak pipa pada satu saat di video ---------- */
 
   /* R: hasil VideoPipa.proses() yang R.gerak-nya sudah ada. daftar: pipa yang digambar, [{ id }] dari R.pipa atau
-     [{ x, y }] tambahan tangan di peta. Hasil: { jumlah, gambar(x, W, H, sumber, t) }. */
+     [{ x, y }] tambahan tangan di peta. Hasil: { jumlah, gambar(x, W, H, sumber, t), kotakDi(t, abu), L }. */
   function adegan(R, daftar) {
-    const G = R.gerak, F = R.frames, nf = F.length, f = G ? G.f : 0, box = new Float64Array(4), S = [], pipa = (k) => [G.X[3 * k], G.X[3 * k + 1], G.X[3 * k + 2]];
-    const kamera = (c) => G.H.subarray(9 * c, 9 * c + 9); if (G) for (let c = 0; c < nf; c++) if (!isNaN(G.H[9 * c])) S.push(c);
-    const B = R.bidang, lama = R.pipa.map((p) => [p.x / B.sc + B.x0, p.y / B.sc + B.y0]), L = [];
-    if (S.length) for (const p of daftar) L.push(p.id != null ? { no: String(R.pipa[p.id].no), p: pipa(p.id) } : { no: '+', p: P.ikuti([p.x / B.sc + B.x0, p.y / B.sc + B.y0], lama, R.pipa.map((_, k) => pipa(k))) });
-    // bagian kotak yang masuk gambar
-    const tampak = (b, ax, ay) => Math.max(0, Math.min(ax, b[2]) - Math.max(-ax, b[0])) * Math.max(0, Math.min(ay, b[3]) - Math.max(-ay, b[1])) / ((b[2] - b[0]) * (b[3] - b[1]));
+    const G = R.gerak, F = R.frames, nf = F.length, S = [], L = []; if (G) for (let c = 0; c < nf; c++) if (!isNaN(G.H[9 * c])) S.push(c);
+    const B = R.bidang, ukuran = (c) => { const m = Math.max(F[c].w, F[c].h); return [F[c].w / m, F[c].h / m]; };
+    const DIAM = Float64Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]), antar = (c) => G.T.subarray(9 * c, 9 * c + 9);      // antar: gerak gambar dari potongan c ke potongan tersambung berikutnya
+    if (S.length) {
+      const np = R.pipa.length, X = R.pipa.map((_, k) => [G.X[2 * k], G.X[2 * k + 1]]); let J = null;
+      const satuPipa = (id) => { const K = new Float32Array(4 * nf); for (let c = 0; c < nf; c++) K.set(G.K.subarray(4 * (c * np + id), 4 * (c * np + id) + 4), 4 * c); return K; };
+      // pipa yang tidak punya kotak dari model (ditambah tangan, atau hanya terlihat di peta): letaknya ditaksir dari pipa di sekitarnya
+      const taksiran = (p) => {
+        if (!J) { J = P.penaksir(Array.from({ length: nf }, (_, c) => isNaN(G.H[9 * c]) ? null : G.H.subarray(9 * c, 9 * c + 9)), X, nf); for (const c of S) for (let k = 0; k < np; k++) { const j = 4 * (c * np + k); if (!isNaN(G.K[j])) J.catat(c, k, G.K.subarray(j, j + 4)); } }
+        const K = new Float32Array(4 * nf).fill(NaN), o = new Float64Array(4); for (const c of S) { const [ax, ay] = ukuran(c); if (J.taksir(c, -1, p, o) && P.tampak(o, 0, ax, ay) > 0.9) K.set(o, 4 * c); } return K;
+      };
+      for (const p of daftar) {
+        let K = p.id != null ? satuPipa(p.id) : null; if (!K || S.every((c) => isNaN(K[4 * c]))) K = taksiran(p.id != null ? X[p.id] : [p.x / B.sc + B.x0, p.y / B.sc + B.y0]);
+        L.push({ no: p.id != null ? String(R.pipa[p.id].no) : '+', K });
+      }
+    }
     // pipa mulai bernomor saat pertama kali cukup dekat dan utuh terlihat. "Cukup dekat" menurut ukuran pipa yang lazim
     // di video ini, supaya rekaman yang diambil dari agak jauh tidak kosong
     let dekat = 0.29, lebar = 0.12;
     for (const q of L) {
       q.lihat = []; q.hm = q.wm = 0;
       for (const c of S) {
-        if (P.kotak3(kamera(c), q.p, f, box) <= 0) continue; const m = Math.max(F[c].w, F[c].h), v = tampak(box, F[c].w / m, F[c].h / m), w = box[2] - box[0], h = box[3] - box[1]; if (!(v > 0.45) || w > 4 || h > 4) continue;
+        const j = 4 * c, K = q.K; if (isNaN(K[j])) continue; const v = P.tampak(K, j, ...ukuran(c)), w = K[j + 2] - K[j], h = K[j + 3] - K[j + 1];
         q.lihat.push([c, v, w, h]); if (v > 0.98) { q.hm = Math.max(q.hm, h); q.wm = Math.max(q.wm, w); }
       }
     }
     if (L.some((q) => q.hm)) { dekat = Math.min(dekat, 0.62 * P.median(L.map((q) => q.hm).filter((v) => v))); lebar = Math.min(lebar, 0.4 * P.median(L.map((q) => q.wm).filter((v) => v))); }
     for (const q of L) {
       let cad = 0; q.lahir = S[S.length - 1];
-      for (const [c, v, w, h] of q.lihat) { if (v > 0.98 && h >= dekat && w >= lebar) { q.lahir = c; break; } const n = v * Math.min(h, 0.3); if (n > cad) { cad = n; q.lahir = c; } }
+      for (const [c, v, w, h] of q.lihat) { if (v > 0.9 && h >= dekat && w >= lebar) { q.lahir = c; break; } const n = v * Math.min(h, 0.3); if (n > cad) { cad = n; q.lahir = c; } }
       q.t = F[q.lahir].t; q.lihat = null;
+      // masuk gambar di antara dua potongan: bernomor sejak saat ia utuh terlihat, tidak menunggu potongan berikutnya
+      const i = S.indexOf(q.lahir), p = S[i - 1], sela = i > 0 ? q.t - F[p].t : 9, j = 4 * q.lahir;
+      if (sela < 1 && P.tampak(q.K, j, ...ukuran(q.lahir)) > 0.9 && (isNaN(q.K[4 * p]) ? diLuar(q, p, q.lahir) : P.tampak(q.K, 4 * p, ...ukuran(p)) <= 0.9)) {
+        for (let u = 0; u < 1; u += 0.1) { const k = Float64Array.from(q.K.subarray(j, j + 4)); if (P.geser(sebagian(P.inv(antar(p)), 1 - u), k) && P.tampak(k, 0, ...ukuran(q.lahir)) > 0.9) { q.t = F[p].t + u * sela; break; } }
+      }
     }
 
     const A = new Map();                             // acuan tiap potongan, dibuat saat pertama dipakai
     const acuanDi = (c) => {
       if (!A.has(c)) {
         if (A.size > 6) A.clear(); const K = [], k = F[c].k;
-        for (const q of L) if (P.kotak3(kamera(c), q.p, f, box) > 0 && box[3] - box[1] > 0.1 && box[3] - box[1] < 4 && box[0] < 1 && box[2] > -1 && box[1] < 1 && box[3] > -1) K.push([box[0], box[1], box[2], box[3]]);
+        for (const q of L) if (!isNaN(q.K[4 * c])) K.push(q.K.subarray(4 * c, 4 * c + 4));
         A.set(c, acuan(tingkat(k.d, k.w, k.h), K));
       }
       return A.get(c);
     };
-    /* letak kamera saat t; kecil: gambar kecil yang sedang tampil (boleh kosong, hasilnya jadi kurang rapat) */
-    function kameraDi(t, kecil) {
+    /* Gerak gambar saat t terhadap potongan sebelum dan sesudahnya: [[potongan, homografi, bobot], ...]. kecil: gambar
+       kecil yang sedang tampil (boleh kosong, hasilnya jadi kurang rapat). */
+    function gerakDi(t, kecil) {
       let i = 0; while (i < S.length - 1 && F[S[i + 1]].t <= t + 1e-4) i++;
       const a = S[i], b = S[Math.min(S.length - 1, i + 1)], ta = F[a].t, tb = F[b].t, sela = tb - ta;
-      if (sela > 1) { const q = Math.abs(t - ta) < Math.abs(tb - t) ? a : b; return Math.abs(F[q].t - t) < 0.3 ? satu(q, null, 0, kecil) : null; }   // bagian video yang tidak tersambung ke peta
-      if (a === b) { const p = S[Math.max(0, i - 1)]; return satu(a, p, p === a ? 0 : (t - ta) / (ta - F[p].t), kecil); }      // setelah potongan terakhir: teruskan geraknya
-      if (t <= ta) return satu(a, null, 0, kecil);
-      const u = Math.min(1, (t - ta) / sela), Ha = kamera(a), Hb = kamera(b);
-      let Ga = rel(Hb, Ha, u), Gb = rel(Ha, Hb, 1 - u), wa = 1 - u, wb = u;
+      if (sela > 1) { const q = Math.abs(t - ta) < Math.abs(tb - t) ? a : b; return Math.abs(F[q].t - t) < 0.3 ? satu(q, DIAM, kecil) : []; }   // bagian video yang tidak tersambung ke peta
+      if (a === b) { const p = S[i - 1]; return satu(a, p == null || F[a].t - F[p].t > 1 ? DIAM : sebagian(antar(p), Math.min(1.5, (t - ta) / (ta - F[p].t))), kecil); }      // setelah potongan terakhir: teruskan geraknya
+      if (t <= ta) return satu(a, DIAM, kecil);
+      const u = Math.min(1, (t - ta) / sela); let Ga = sebagian(antar(a), u), Gb = sebagian(P.inv(antar(a)), 1 - u), wa = 1 - u, wb = u;
       if (kecil) {
         const Tk = tingkat(kecil.d, kecil.w, kecil.h), ra = u < 0.999 ? jajar(acuanDi(a), Tk, Ga) : null, rb = u > 0.001 ? jajar(acuanDi(b), Tk, Gb) : null, oa = ra && layak(ra, Ga), ob = rb && layak(rb, Gb);
-        if (oa) Ga = ra.G; if (ob) Gb = rb.G; if (oa && !ob) wb = 0; if (ob && !oa) wa = 0;
+        if (oa) Ga = ra.G; if (ob) Gb = rb.G; if (oa && !ob && u < 0.999) wb *= 0.3; if (ob && !oa && u > 0.001) wa *= 0.3;
       }
-      const X = P.unit(P.mul(Ga, Ha)), Y = P.unit(P.mul(Gb, Hb)); let s = 0; for (let j = 0; j < 9; j++) s += X[j] * Y[j];
-      return P.unit(X.map((v, j) => wa * v + (s < 0 ? -wb : wb) * Y[j]));
+      return [[a, Ga, wa], [b, Gb, wb]];
     }
-    // gerak dari kamera q ke kamera p, sebagian (v = 0: diam, 1: sampai di p)
-    function rel(p, q, v) { const m = P.mul(p, P.inv(q)); return Float64Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1], (e, j) => e * (1 - v) + m[j] / m[8] * v); }
-    // hanya satu potongan yang dekat: c, dengan perkiraan gerak v kali gerak dari potongan p ke c
-    function satu(c, p, v, kecil) {
-      const G = p == null || !(v > 0) ? Float64Array.from([1, 0, 0, 0, 1, 0, 0, 0, 1]) : rel(kamera(c), kamera(p), Math.min(1.5, v)); if (!kecil) return P.mul(G, kamera(c));
-      const r = jajar(acuanDi(c), tingkat(kecil.d, kecil.w, kecil.h), G); return P.mul(layak(r, G) ? r.G : G, kamera(c));
-    }
+    function sebagian(m, v) { return DIAM.map((e, j) => e * (1 - v) + m[j] / m[8] * v); }      // v = 0: diam, 1: gerak penuh
+    function satu(c, G, kecil) { if (kecil) { const r = jajar(acuanDi(c), tingkat(kecil.d, kecil.w, kecil.h), G); if (layak(r, G)) G = r.G; } return [[c, G, 1]]; }
     // hasil penjajaran dipakai bila gambarnya memang mirip dan tidak melompat jauh dari perkiraan
     function layak(r, G) { if (!(r.q > 0.6)) return false; for (const [x, y] of [[-0.6, -0.6], [0.6, -0.6], [-0.6, 0.6], [0.6, 0.6]]) { const p = P.ap(r.G, x, y), q = P.ap(G, x, y); if (!(Math.hypot(p[0] - q[0], p[1] - q[1]) < 0.35)) return false; } return true; }
+
+    /* Kotak semua pipa yang terlihat saat t: [{ q, b }]. Kotak di potongan sebelum dan sesudahnya masing-masing dibawa
+       ke saat t lalu dirata-rata; salah arah karena pipa maju-mundur saling meniadakan. */
+    function kotakDi(t, kecil) {
+      const N = gerakDi(t, kecil), D = []; if (!N.length) return D;
+      for (const q of L) {
+        if (q.t > t + 1e-3) continue; const b = [0, 0, 0, 0]; let s = 0, n = 0, bobot = 0;
+        for (const [c, m, w] of N) { const k = Float64Array.from(q.K.subarray(4 * c, 4 * c + 4)); if (!(w > 0) || isNaN(k[0]) || !P.geser(m, k)) continue; n++; bobot = w; s += w; for (let j = 0; j < 4; j++) b[j] += w * k[j]; }
+        if (!n || (n < N.length && bobot < 0.5 && !diLuar(q, N[0][0], N[1][0]))) continue;
+        D.push({ q, b: b.map((v) => v / s) });
+      }
+      return D;
+    }
+    /* Pipa q punya kotak hanya di salah satu dari potongan a dan b (berurutan). Benar bila di potongan yang lain ia
+       memang di luar gambar: baru masuk atau baru keluar, bukan terlewat. */
+    function diLuar(q, a, b) {
+      const adaA = !isNaN(q.K[4 * a]), k = Float64Array.from(q.K.subarray(4 * (adaA ? a : b), 4 * (adaA ? a : b) + 4));
+      return !P.geser(adaA ? antar(a) : P.inv(antar(a)), k) || P.tampak(k, 0, ...ukuran(adaA ? b : a)) < 0.5;
+    }
 
     /* Gambar satu frame: sumber (video/canvas) memenuhi W x H, lalu kotak dan nomor. Hasil: jumlah pipa sampai saat itu. */
     function gambar(x, W, H, sumber, t) {
       x.drawImage(sumber, 0, 0, W, H); if (!S.length) return 0;
-      const h = kameraDi(t, abu(sumber)), s = Math.max(W, H) / 2, D = []; let n = 0;
-      for (const q of L) {
-        if (q.t > t + 1e-3) continue; n++; if (!h || P.kotak3(h, q.p, f, box) <= 0) continue;
-        const bw = box[2] - box[0], bh = box[3] - box[1]; if (bh < 0.32 * dekat || bw < 0.31 * lebar || bw > 4 || bh > 4 || tampak(box, W / 2 / s, H / 2 / s) < 0.45) continue;
-        D.push({ q, X: box[0] * s + W / 2, Y: box[1] * s + H / 2, w: bw * s, h: bh * s });
+      const s = Math.max(W, H) / 2, D = []; let n = 0; for (const q of L) if (q.t <= t + 1e-3) n++;
+      for (const { q, b } of kotakDi(t, abu(sumber))) {
+        const bw = b[2] - b[0], bh = b[3] - b[1]; if (bh < 0.32 * dekat || bw < 0.31 * lebar || P.tampak(b, 0, W / 2 / s, H / 2 / s) < 0.3) continue;
+        const X = b[0] * s + W / 2, Y = b[1] * s + H / 2, w = bw * s, h = bh * s; D.push({ q, X, Y, w, h, nx: (Math.max(0, X) + Math.min(W, X + w)) / 2, ny: (Math.max(0, Y) + Math.min(H, Y + h)) / 2 });      // nomor di tengah bagian yang terlihat
       }
       const lw = Math.max(1.6, Math.min(W, H) / 300); D.sort((a, b) => a.h - b.h);
       x.save(); x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
@@ -180,13 +207,13 @@
         x.lineWidth = l + lw; x.strokeStyle = 'rgba(0,0,0,.6)'; x.strokeRect(X, Y, w, hh);
         x.lineWidth = l; x.strokeStyle = baru ? '#FFD400' : q.no === '+' ? '#3AA0FF' : '#2BE37A'; x.strokeRect(X, Y, w, hh);
       }
-      for (const { q, X, Y, w, h: hh } of D) {        // nomor paling atas, tidak tertutup garis kotak lain
+      for (const { q, w, nx, ny } of D) {             // nomor paling atas, tidak tertutup garis kotak lain
         const fs = Math.max(Math.min(W, H) / 60, Math.min(Math.min(W, H) / 20, w * 0.34)); x.font = '700 ' + fs + 'px system-ui, sans-serif';
-        x.lineWidth = fs / 4.5; x.strokeStyle = 'rgba(0,0,0,.85)'; x.strokeText(q.no, X + w / 2, Y + hh / 2); x.fillStyle = '#fff'; x.fillText(q.no, X + w / 2, Y + hh / 2);
+        x.lineWidth = fs / 4.5; x.strokeStyle = 'rgba(0,0,0,.85)'; x.strokeText(q.no, nx, ny); x.fillStyle = '#fff'; x.fillText(q.no, nx, ny);
       }
       x.restore(); return n;
     }
-    return { jumlah: L.length, gambar, kameraDi, L };
+    return { jumlah: L.length, gambar, kotakDi, L };
   }
 
   /* ---------- menyimpan video berkotak jadi berkas MP4 ---------- */
