@@ -1169,7 +1169,17 @@
 
   refreshUI(); renderHist();
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    /* Model di CPU baru boleh memakai beberapa inti setelah halaman dibuka lewat sw.js. Di kunjungan pertama halaman
+       dibuka ulang sekali begitu sw.js aktif; tidak dilakukan kalau foto atau video sudah atau sedang dipilih. */
+    const input = [el.inCam, el.inGal, el.inVid, el.inVidCam]; let memilih = false;
+    const bukaUlang = () => {
+      if (window.crossOriginIsolated || !navigator.serviceWorker.controller || memilih || st.src || st.vid) return;
+      try { if (sessionStorage.getItem('dibuka-ulang')) return; sessionStorage.setItem('dibuka-ulang', '1'); } catch (e) { return; }
+      location.reload();
+    };
+    input.forEach((i) => { i.addEventListener('click', () => { memilih = true; }); i.addEventListener('cancel', () => { memilih = false; bukaUlang(); }); });
+    navigator.serviceWorker.addEventListener('controllerchange', bukaUlang);
+    navigator.serviceWorker.register('sw.js').then(bukaUlang).catch(() => {});
   }
   window.__hitungPipa = { st, run, total, setZoom, prepareML, loadVideo }; // untuk pengujian
 })();

@@ -12,7 +12,7 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 | `detector.js` | Cara cadangan: mencari pipa berpelindung dari warnanya (JavaScript murni, tanpa library) |
 | `video.js`, `peta.js` | Hitung dari video: mengambil frame, menyusun peta tumpukan, memberi nomor tiap pipa |
 | `putar.js` | Memutar video dengan kotak bernomor dan menyimpannya jadi MP4 |
-| `alat/` | Sumber C untuk hitungan berat di `peta.js` dan skrip pemasangnya. Tidak dibuka oleh situs |
+| `alat/` | Sumber C untuk hitungan berat di `peta.js` dan skrip pemasangnya, serta pembuat model ringan. Tidak dibuka oleh situs |
 | `model/` | Tempat model `pipa.onnx` (lihat `model/README.md`) |
 | `vendor/ort/` | ONNX Runtime Web, mesin yang menjalankan model di browser HP |
 | `sw.js`, `manifest.webmanifest`, `icon-*.png` | Agar bisa dipasang di layar utama dan dipakai tanpa sinyal |
@@ -90,7 +90,7 @@ Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
 
 ### Cara kerjanya
 
-1. `video.js` mengambil 4 sampai 6 frame per detik dan menjalankan model di tiap frame. Beberapa frame dijajar dalam satu masukan model.
+1. `video.js` mengambil 4 sampai 6 frame per detik dan menjalankan model di tiap frame. Belasan frame dijajar dalam satu masukan model. Di HP yang lambat melompat ke tiap frame, videonya diputar cepat sambil diambil gambarnya.
 2. `peta.js` mencari titik ciri di tutup pipa (tulisan, goresan, corak) lalu mencocokkannya antarframe. Dari situ tiap pipa dilacak sebagai satu identitas, termasuk saat kamera kembali dan pipanya terlihat dari arah lain. Di bagian yang gelap atau silau, kotak pipanya ikut dipakai untuk menyambung frame.
 3. Semua pipa disusun sebagai lingkaran berukuran sama di satu bidang. Pipa yang terpotong tepi gambar ikut dipakai lewat sisi yang masih terlihat, dan letak kamera diikat ke satu panjang fokus, supaya video yang direkam sangat dekat tetap tersambung. Tiap pipa hanya punya satu tempat, jadi tidak terhitung dua kali. Pipa yang ukurannya lain atau tidak menempel ke blok utama dibuang; di tumpukan yang disusun renggang, batas jaraknya menyesuaikan.
 4. Kotak yang berulang kali terlihat tapi belum punya pipa (ujungnya maju atau masuk) ditambahkan. Setelah itu model memeriksa gambar petanya sekali lagi; pipa yang ditemukan di sana hanya dihitung bila terbukti juga di frame aslinya.
@@ -99,7 +99,11 @@ Kotak di video diambil langsung dari hasil model di tiap frame, bukan dihitung d
 
 Supaya cepat, pembacaan video, model, dan pencocokan frame berjalan bersamaan di inti prosesor yang berbeda. Hitungan terberat di `peta.js` ditulis dalam C dan dikompilasi ke WebAssembly. Kalau `alat/peta.c` diubah, jalankan `sh alat/buat.sh` (perlu clang dan wasm-ld) untuk memasangnya ke `peta.js`. Lama tiap tahap bisa dilihat di konsol browser: `__hitungPipa.st.vid.R.waktu`.
 
-Ukuran frame yang cocok untuk model dipilih otomatis dan diingat di HP. Kalau `model/pipa.onnx` diganti, pilihannya dicari ulang sendiri.
+Ukuran frame yang lebih besar (lebih lambat) hanya dipakai kalau pipanya terlalu kecil di beberapa frame pertama.
+
+HP yang lambat (memori 4 GB ke bawah, prosesor 4 inti ke bawah, atau pernah tercatat lambat) memakai `model/pipa-ringan.onnx`: model yang sama dalam bilangan 8 bit, sekitar 1,5 kali lebih cepat dan sepertiga ukuran unduhannya. Di 50 foto berlabel (21.613 pipa) hasilnya setara: terlewat 290 dan salah 67, dibanding 281 dan 63 dengan `pipa.onnx`. Setelah `pipa.onnx` diganti, buat ulang dengan `python alat/ringan.py folder_gambar`; kalau belum, model ringan yang lama diabaikan sendiri.
+
+Banyak inti prosesor baru bisa dipakai setelah halaman dibuka lewat `sw.js`. Karena itu, di kunjungan pertama halaman membuka ulang dirinya sekali.
 
 ### Hasil uji
 

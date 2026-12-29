@@ -141,9 +141,11 @@ EKSPOR("ciri") int ciri(const u8 *gray, const u8 *mask, int w, int h, int maxN, 
     const Titik *k = K + q; const float *im = G[k->o][k->s]; int W = OW[k->o], H = OH[k->o], cx = bulat(k->x), cy = bulat(k->y), r = RO[k->s]; const float *gt = TO[k->s];
     float hist[36] = { 0 }, hs[36], mx = 0;
     int ya = maxi(-r, 1 - cy), yb = mini(r, H - 2 - cy), xa = maxi(-r, 1 - cx), xb = mini(r, W - 2 - cx);
-    for (int j = ya; j <= yb; j++) {
+    /* jendela yang besar dicuplik tiap 2 piksel: gambarnya di skala itu sudah halus */
+    int lo = r > 8 ? 2 : 1;
+    for (int j = ya; j <= yb; j += lo) {
       const float *p = im + (cy + j) * W + cx + xa;
-      for (int i = xa; i <= xb; i++, p++) {
+      for (int i = xa; i <= xb; i += lo, p += lo) {
         float a = p[1] - p[-1], b = p[W] - p[-W], t = atan2c(b, a) * 5.72957795f; if (t < 0) t += 36;
         int z = (int)(t + 0.5f); if (z >= 36) z -= 36; hist[z] += gt[i * i + j * j] * AKARF(a * a + b * b);
       }
@@ -157,10 +159,10 @@ EKSPOR("ciri") int ciri(const u8 *gray, const u8 *mask, int w, int h, int maxN, 
       double a = (e + 0.5 * (l - u) / (l - 2.0 * c + u)) * 0.17453292519943295, hw = 3.0 * k->sg; float ct = (float)(m_cos(a) / hw), st = (float)(m_sin(a) / hw), a8 = (float)(a * 1.2732395447351628);
       /* deskriptor: 4x4 sel x 8 arah, dengan bantalan di tepi supaya tidak perlu diperiksa satu-satu */
       float V[6 * 6 * 9] = { 0 }, v[128]; int R = RD[k->s]; const float *gd = TD[k->s];
-      int yc = maxi(-R, 1 - cy), yd = mini(R, H - 2 - cy), xc = maxi(-R, 1 - cx), xd = mini(R, W - 2 - cx);
-      for (int j = yc; j <= yd; j++) {
+      int yc = maxi(-R, 1 - cy), yd = mini(R, H - 2 - cy), xc = maxi(-R, 1 - cx), xd = mini(R, W - 2 - cx), ld = R > 14 ? 2 : 1;
+      for (int j = yc; j <= yd; j += ld) {
         float ju = j * st + 2.5f, jt = j * ct + 2.5f; const float *p = im + (cy + j) * W + cx + xc; int jj = j * j;
-        for (int i = xc; i <= xd; i++, p++) {
+        for (int i = xc; i <= xd; i += ld, p += ld) {
           float bx = i * ct + ju, by = jt - i * st; if (!(bx > 0 && bx < 5 && by > 0 && by < 5)) continue;
           float gx = p[1] - p[-1], gy = p[W] - p[-W], an = atan2c(gy, gx) * 1.27323954f - a8; if (an < 0) an += 8; if (an < 0) an += 8; if (an >= 8) an -= 8;
           float m = AKARF(gx * gx + gy * gy) * gd[i * i + jj]; int x0 = (int)bx, y0 = (int)by, o0 = mini((int)an, 7);
@@ -221,15 +223,18 @@ static inline double titik(const double *a, const double *b, int n) {
 }
 
 #define BLOK 48
-EKSPOR("chol") int chol(double *A, int n) {
+/* f: kolom bukan nol pertama tiap baris. Frame yang berjauhan jarang melihat pipa yang sama, jadi awal tiap baris
+   biasanya nol dan tetap nol selama faktorisasi: bagian itu dilewati. */
+EKSPOR("chol") int chol(double *A, int n, int *f) {
+  for (int i = 0; i < n; i++) { const double *a = A + (long)i * n; int j = 0; while (j < i && a[j] == 0) j++; f[i] = j; }
   for (int J = 0; J < n; J += BLOK) {
     int e = mini(n, J + BLOK);
     /* kurangi sumbangan kolom sebelum J, baris demi baris supaya data tetap di cache */
-    if (J) for (int i = J; i < n; i++) { double *a = A + (long)i * n; for (int j = J; j < e && j <= i; j++) a[j] -= titik(a, A + (long)j * n, J); }
+    if (J) for (int i = J; i < n; i++) { double *a = A + (long)i * n; if (f[i] >= e) continue; for (int j = maxi(J, f[i]); j < e && j <= i; j++) { int k = maxi(f[i], f[j]); if (k < J) a[j] -= titik(a + k, A + (long)j * n + k, J - k); } }
     for (int i = J; i < n; i++) {
       double *a = A + (long)i * n; int m = mini(e - 1, i);
-      for (int j = J; j <= m; j++) {
-        const double *b = A + (long)j * n; double s = a[j] - titik(a + J, b + J, j - J);
+      for (int j = maxi(J, f[i]); j <= m; j++) {
+        const double *b = A + (long)j * n; int k = maxi(J, maxi(f[i], f[j])); double s = a[j] - (k < j ? titik(a + k, b + k, j - k) : 0);
         if (i == j) { if (!(s > 1e-14)) return 0; a[i] = AKAR(s); } else a[j] = s / b[j];
       }
     }

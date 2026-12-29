@@ -19,6 +19,9 @@
 
   const CFG = {
     model: 'model/pipa.onnx',   // ganti di sini kalau nama berkas modelnya lain
+    ringan: 'model/pipa-ringan.onnx',   // model yang sama dalam bilangan 8 bit, untuk HP yang lambat (boleh tidak ada)
+    lambat: 1200,               // satu putaran model lebih lama dari ini (ms): HP dianggap lambat pada kunjungan berikutnya
+    ingat: 'hitung-pipa-lambat',
     ortDir: 'vendor/ort/',      // ONNX Runtime Web (salinan lokal, supaya jalan tanpa sinyal)
     maxCand: 40000,             // batas kandidat sebelum NMS, hanya pengaman. Satu pipa bisa punya belasan kandidat,
                                 // jadi batas yang rendah membuang pipa di tumpukan yang banyak
@@ -141,8 +144,24 @@
     return m.length >= 2 ? { h: +m[0], w: +m[1] } : { h: +m[0], w: +m[0] };
   }
 
-  // sidik jari berkas model: ukuran + hash dari cuplikan isinya
-  function sidik(b) { let h = 2166136261; for (let i = 0; i < b.length; i += 1021) h = Math.imul(h ^ b[i], 16777619); return b.length + '-' + (h >>> 0).toString(36); }
+  /* HP yang lambat memakai model ringan: kira-kira 1,6 kali lebih cepat dan sepertiga ukuran unduhannya. */
+  function hpLambat() {
+    try { if (localStorage.getItem(CFG.ingat) === '1') return true; } catch (e) { /* tidak wajib */ }
+    return (navigator.deviceMemory || 8) <= 4 || (navigator.hardwareConcurrency || 8) <= 4;
+  }
+  /* Tanda pengenal model asli: hash dari ujung berkasnya (di situ tanggal pelatihan dicatat), cukup mengunduh 4 KB. */
+  async function ekor(url) {
+    const stop = new AbortController();
+    try {
+      const r = await fetch(url, { headers: { Range: 'bytes=-4096' }, cache: 'no-cache', signal: stop.signal }); if (r.status !== 206) { stop.abort(); return ''; }
+      const b = new Uint8Array(await r.arrayBuffer()); let h = 2166136261; for (const v of b) h = Math.imul(h ^ v, 16777619); return (h >>> 0).toString(16);
+    } catch (e) { return navigator.onLine === false ? null : ''; }          // null: tanpa sinyal, tidak bisa dicocokkan
+  }
+  /* Model ringan hanya dipakai bila memang dibuat dari pipa.onnx yang terpasang sekarang. */
+  async function modelRingan(onProgress) {
+    try { const [b, asal] = await Promise.all([fetchModel(CFG.ringan, onProgress), ekor(CFG.model)]); return asal === null || onnxMeta(b).asal === asal ? b : null; } catch (e) { return null; }
+  }
+  function catatLaju(ms) { if (info && info.backend === 'wasm' && !info.ringan && global.crossOriginIsolated && ms > CFG.lambat) { try { localStorage.setItem(CFG.ingat, '1'); } catch (e) { /* tidak wajib */ } } }
 
   /* Muat model sekali. opsi: { device: 'auto' | 'cpu', onProgress(fraksi) } */
   async function load(opt) {
@@ -151,9 +170,10 @@
     if (session && info.want === want) return info;
     if (loading && loading.want === want) return loading.p;
     const p = (async () => {
-      const bytes = await fetchModel(CFG.model, opt.onProgress);
-      const meta = onnxMeta(bytes), mb = bytes.length / 1048576, id = sidik(bytes);
       const wantGpu = want === 'auto' && await gpuReady();
+      let bytes = !wantGpu && hpLambat() ? await modelRingan(opt.onProgress) : null; const ringan = !!bytes;
+      if (!bytes) bytes = await fetchModel(CFG.model, opt.onProgress);
+      const meta = onnxMeta(bytes), mb = bytes.length / 1048576;
       let ort = await getOrt(wantGpu, true);
       // GPU hanya bila bundel WebGPU yang termuat (pilihan CPU sebelumnya memuat bundel CPU saja)
       const tries = (wantGpu && bundle === 'webgpu') ? ['webgpu', 'wasm'] : ['wasm'];
@@ -183,7 +203,7 @@
         names: parseNames(meta.names),
         end2end: /true/i.test(meta.end2end || '') || /'nms':\s*True/.test(meta.args || ''),
         input: s.inputNames[0], output: s.outputNames[0],
-        mb, id                              // id berubah bila berkas modelnya diganti
+        mb, ringan
       };
       return info;
     })();
@@ -390,7 +410,8 @@
 
   async function potong(src, opt) {
     if (!session) throw err('notloaded', 'Model belum dimuat');
-    const conf = opt.conf != null ? opt.conf : 0.25, iou = opt.iou != null ? opt.iou : 0.5;
+    // keyakinan model ringan sedikit lebih tinggi dari aslinya; ambangnya ikut digeser supaya hasilnya setara
+    const conf = (opt.conf != null ? opt.conf : 0.25) + (info.ringan ? 0.03 : 0), iou = opt.iou != null ? opt.iou : 0.5;
     const W = src.naturalWidth || src.width, H = src.naturalHeight || src.height;
     const roi = opt.roi || { x: 0, y: 0, w: W, h: H };
     const tiles = makeTiles(roi.x, roi.y, roi.w, roi.h, opt.tiles || 1);
@@ -404,7 +425,7 @@
       const lb = letterbox(src, T.x, T.y, T.w, T.h, S);
       const feeds = {};
       feeds[info.input] = new ort.Tensor('float32', lb.t, [1, 3, S.h, S.w]);
-      const res = await session.run(feeds);
+      const t1 = performance.now(), res = await session.run(feeds); if (ti) catatLaju(performance.now() - t1);      // putaran pertama selalu lebih lama
       const o = res[info.output];
       const data = o.getData ? await o.getData() : o.data;
       let { boxes, nms: needNms } = decode(data, o.dims, conf, nc);
@@ -451,24 +472,26 @@
   }
 
   /* Deteksi banyak gambar kecil sekaligus: beberapa frame video dijajar dalam satu masukan model.
-     list: daftar <canvas>; opsi: { side: sisi terpanjang tiap gambar di masukan model (px), conf, iou, onBatch(f) }
+     list: daftar <canvas>; opsi: { side: sisi terpanjang tiap gambar di masukan model (px), atau daftar ukuran yang dipakai
+     bergantian, conf, iou }
      Hasil: daftar kotak [x1, y1, x2, y2, skor] per gambar, dalam piksel gambar itu. */
   async function detectMany(list, opt) {
     if (!session) throw err('notloaded', 'Model belum dimuat');
-    const S = info.size, side = Math.min(S.w, S.h, Math.round(opt.side)), k = list.map((s) => muat(s.width, s.height, side)).reduce((a, b) => ({ nx: Math.min(a.nx, b.nx), ny: Math.min(a.ny, b.ny) }), { nx: 99, ny: 99 });
+    const S = info.size, sisi = [].concat(opt.side).map((v) => Math.min(S.w, S.h, Math.round(v))), side = Math.max(...sisi), k = list.map((s) => muat(s.width, s.height, side)).reduce((a, b) => ({ nx: Math.min(a.nx, b.nx), ny: Math.min(a.ny, b.ny) }), { nx: 99, ny: 99 });
     const nx = k.nx, cw = Math.floor(S.w / nx), ch = Math.floor(S.h / k.ny), per = nx * k.ny, out = list.map(() => []), ort = global.ort, conf = opt.conf != null ? opt.conf : 0.25;
     const c = document.createElement('canvas'); c.width = S.w; c.height = S.h;
     for (let q = 0; q < list.length; q += per) {
       const x = c.getContext('2d', { willReadFrequently: true }), part = list.slice(q, q + per);
       x.fillStyle = 'rgb(114,114,114)'; x.fillRect(0, 0, S.w, S.h); x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
       const pos = part.map((s, i) => {
-        const r = side / Math.max(s.width, s.height), w = Math.round(s.width * r), h = Math.round(s.height * r);
+        const r = sisi[(q + i) % sisi.length] / Math.max(s.width, s.height), w = Math.round(s.width * r), h = Math.round(s.height * r);
         const px = (i % nx) * cw + ((cw - w) >> 1), py = Math.floor(i / nx) * ch + ((ch - h) >> 1);
         x.drawImage(s, px, py, w, h); return { r, px, py, w, h };
       });
       const lb = letterbox(c, 0, 0, S.w, S.h, S), feeds = {};
       feeds[info.input] = new ort.Tensor('float32', lb.t, [1, 3, S.h, S.w]);
-      const res = await session.run(feeds), o = res[info.output], data = o.getData ? await o.getData() : o.data;
+      const t1 = performance.now(), res = await session.run(feeds); if (q) catatLaju(performance.now() - t1);
+      const o = res[info.output], data = o.getData ? await o.getData() : o.data;
       let { boxes, nms: need } = decode(data, o.dims, conf, info.names.length);
       if (o.dispose) o.dispose();
       if (need) { if (boxes.length > CFG.maxCand) { boxes.sort((a, b) => b.score - a.score); boxes.length = CFG.maxCand; } boxes = nms(boxes, opt.iou || 0.5, 1); }
@@ -478,7 +501,6 @@
         const p = pos[i], X = (v) => Math.max(0, Math.min(part[i].width, (v - p.px) / p.r)), Y = (v) => Math.max(0, Math.min(part[i].height, (v - p.py) / p.r));
         out[q + i].push([X(b.x1), Y(b.y1), X(b.x2), Y(b.y2), b.score]);
       }
-      if (opt.onBatch) opt.onBatch(Math.min(1, (q + per) / list.length));
       await new Promise((r) => setTimeout(r, 0));
     }
     return out;

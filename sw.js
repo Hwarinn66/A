@@ -7,17 +7,19 @@
    Berkas itu tersimpan sendiri saat pertama kali menghitung, di simpanan
    terpisah yang tidak ikut terhapus ketika VERSI naik. Kalau berkasnya diganti di GitHub,
    salinan di HP ikut diperbarui saat ada sinyal. */
-const VERSI = 'hitung-pipa-v25';
+const VERSI = 'hitung-pipa-v26';
 const BESAR = 'hitung-pipa-besar';
 const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'video.js', 'peta.js', 'putar.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
+// simpan semua berkas situs; cache: 'reload' supaya tidak menyimpan salinan lama dari cache browser
+const simpanSemua = () => caches.open(VERSI).then((c) => c.addAll(BERKAS.map((u) => new Request(u, { cache: 'reload' }))));
+let lengkap = null;
+const lengkapi = () => lengkap || (lengkap = caches.open(VERSI).then(async (c) => { if ((await c.keys()).length < BERKAS.length) await simpanSemua(); }).catch(() => { lengkap = null; }));
+
 self.addEventListener('install', (e) => {
-  // cache: 'reload' supaya tidak menyimpan salinan lama dari cache browser
-  e.waitUntil(
-    caches.open(VERSI)
-      .then((c) => c.addAll(BERKAS.map((u) => new Request(u, { cache: 'reload' }))))
-      .then(() => self.skipWaiting())
-  );
+  // Kunjungan pertama: langsung aktif, supaya halaman bisa segera dibuka ulang dengan isolasi (lihat isolate);
+  // berkasnya disimpan menyusul. Pembaruan: berkas baru disimpan lengkap dulu, baru menggantikan yang lama.
+  e.waitUntil(caches.keys().then((ks) => ks.some((k) => k !== VERSI && k !== BESAR) ? simpanSemua() : null).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -59,6 +61,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   const name = /\/(vendor|model)\//.test(url.pathname) ? BESAR : VERSI;
+  if (req.mode === 'navigate') e.waitUntil(lengkapi());
   e.respondWith(
     fetch(req, { cache: 'no-cache' })
       .then((res) => {

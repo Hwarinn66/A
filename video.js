@@ -7,9 +7,9 @@
  * Supaya cepat, tiga pekerjaan berjalan bersamaan: video dibaca selagi model bekerja, dan
  * tiap frame langsung dikirim ke peta.js begitu pipanya ditemukan.
  *
- * Saat model diganti (model/pipa.onnx), tidak ada yang perlu diubah di sini: ukuran frame
- * yang paling cocok untuk model dipilih otomatis lewat beberapa frame percobaan, lalu diingat
- * di HP. Video berikutnya cukup dicek singkat; kalau jarak rekamnya jauh berbeda, dipilih ulang.
+ * Belasan frame dijajar dalam satu masukan model, dengan dua ukuran selang-seling supaya pipa besar dan
+ * kecil sama-sama kebagian ukuran yang pas. Ukuran yang lebih besar (lebih lambat) baru dicoba bila di
+ * beberapa frame pertama pipanya hampir tidak terlihat atau terlalu kecil.
  */
 (function (global) {
   'use strict';
@@ -21,9 +21,9 @@
     // pilihan ukuran frame di masukan model, sebagai bagian dari ukuran masukan; dari yang tercepat
     skala: [[0.267, 0.329], [0.483], [1]],
     lebihBaik: 1.15,          // ukuran lebih besar (lebih lambat) dipakai hanya bila hasilnya jelas lebih baik
-    cukup: 0.6,               // bagian gambar yang tertutup pipa; kalau sudah segini, ukuran lain tidak perlu dicoba
-    ingat: 'hitung-pipa-skala',   // ukuran terpilih disimpan di HP dengan nama ini
-    diameterPeta: [50, 62]    // garis tengah pipa di masukan model saat memeriksa peta (px)
+    cukup: 0.15,              // bagian gambar yang tertutup pipa; kalau sudah segini ...
+    pipaMin: 13,              // ... dan sisi pipanya di masukan model minimal segini (px), ukuran lain tidak dicoba
+    diameterPeta: 56          // garis tengah pipa di masukan model saat memeriksa peta (px), selama petanya muat
   };
 
   const err = (code, msg) => { const e = new Error(msg || code); e.code = code; return e; };
@@ -52,6 +52,28 @@
     const p = tunggu(el, 'seeked', 15000); el.currentTime = t; await p;
   }
 
+  /* Ambil gambar di saat-saat T sambil video diputar, untuk HP yang lambat melompat ke tiap saat. ambil(i, t) dipanggil
+     untuk tiap saat yang tertangkap; penuh() benar: berhenti dulu sampai lega() selesai. Hasil: nomor yang tidak tertangkap. */
+  async function sambilPutar(el, T, daftar, ambil, penuh, lega, henti) {
+    const sisa = daftar.slice(); await cari(el, Math.max(0, T[sisa[0]] - 0.02)); el.muted = true; el.playbackRate = 2;
+    await new Promise((ok) => {
+      let akhir = performance.now(), jeda = false, usai = false;
+      const selesai = () => { if (usai) return; usai = true; clearInterval(jaga); el.removeEventListener('ended', selesai); el.pause(); el.playbackRate = 1; ok(); };
+      const putar = () => el.play().catch(() => selesai());
+      const jaga = setInterval(() => { if (henti() || (!jeda && performance.now() - akhir > 2500)) selesai(); }, 200);
+      const langkah = async (_, m) => {
+        if (usai) return; akhir = performance.now(); const t = m.mediaTime;
+        while (sisa.length > 1 && T[sisa[1]] <= t) ambil.lewat(sisa.shift());                  // terlewat: gambarnya datang terlalu lambat
+        if (sisa.length && t >= T[sisa[0]] - 0.012) ambil(sisa.shift(), t);
+        if (!sisa.length) { selesai(); return; }
+        if (penuh()) { jeda = true; el.pause(); await lega(); jeda = false; akhir = performance.now(); if (usai || henti()) { selesai(); return; } el.requestVideoFrameCallback(langkah); putar(); return; }
+        el.requestVideoFrameCallback(langkah);
+      };
+      el.addEventListener('ended', selesai); el.requestVideoFrameCallback(langkah); putar();
+    });
+    return sisa;
+  }
+
   function potret(el, sisi) {
     const r = Math.min(1, sisi / Math.max(el.videoWidth, el.videoHeight)), c = document.createElement('canvas');
     c.width = Math.round(el.videoWidth * r); c.height = Math.round(el.videoHeight * r);
@@ -59,35 +81,19 @@
     return c;
   }
 
-  const iou = (a, b) => { const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0]), h = Math.min(a[3], b[3]) - Math.max(a[1], b[1]); if (w <= 0 || h <= 0) return 0; const i = w * h; return i / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - i); };
-
-  /* Gabungkan hasil beberapa ukuran: kotak yang sama dirata-rata, keyakinannya dibagi jumlah ukuran. */
-  function satukan(sets) {
-    let o = [].concat(...sets).sort((a, b) => b[4] - a[4]); const out = [];
-    while (o.length) {
-      const g = o.filter((b, i) => !i || iou(o[0], b) > 0.45); let s = 0, c = 0; const m = [0, 0, 0, 0];
-      for (const b of g) { const w = b[4] * b[4]; s += w; c += b[4]; for (let i = 0; i < 4; i++) m[i] += w * b[i]; }
-      out.push([m[0] / s, m[1] / s, m[2] / s, m[3] / s, Math.min(1, c / sets.length)]); const S = new Set(g); o = o.filter((b) => !S.has(b));
-    }
-    return out;
-  }
-
-  async function deteksi(list, skala, onBatch) {
-    const S = Math.min(PipaML.info.size.w, PipaML.info.size.h), sets = [];
-    for (let i = 0; i < skala.length; i++) sets.push(await PipaML.detectMany(list, { side: skala[i] * S, conf: 0.1, iou: 0.5, onBatch: (f) => onBatch && onBatch((i + f) / skala.length) }));
-    return list.map((_, i) => satukan(sets.map((s) => s[i])));
+  // skala: ukuran frame selang-seling (bagian dari sisi masukan model)
+  function deteksi(list, skala) {
+    const S = Math.min(PipaML.info.size.w, PipaML.info.size.h);
+    return PipaML.detectMany(list, { side: skala.map((k) => k * S), conf: 0.1, iou: 0.5 });
   }
 
   /* ---------- ukuran frame yang paling cocok untuk model ---------- */
-
-  function ingatan() { try { const v = JSON.parse(localStorage.getItem(CFG.ingat)); return v && v.model === PipaML.info.id && Array.isArray(v.skala) ? v : null; } catch (e) { return null; } }
-  function simpanIngatan(v) { try { localStorage.setItem(CFG.ingat, JSON.stringify(v)); } catch (e) { /* tidak wajib */ } }
 
   /* Seberapa pas suatu ukuran: bagian gambar yang tertutup kotak pipa. Di ukuran yang salah model malah menemukan
      banyak kotak kecil (tulisan, celah), jadi jumlah kotak tidak bisa dipakai. px: ukuran pipa di masukan model. */
   function ukur(D, C, skala, yakin) {
     const S = Math.min(PipaML.info.size.w, PipaML.info.size.h), px = []; let luas = 0;
-    D.forEach((d, i) => { for (const k of d) { if (k[4] < yakin) continue; const a = (k[2] - k[0]) * (k[3] - k[1]); luas += k[4] * a / (C[i].width * C[i].height); px.push(Math.sqrt(a) / Math.max(C[i].width, C[i].height) * Math.max(...skala) * S); } });
+    D.forEach((d, i) => { for (const k of d) { if (k[4] < yakin) continue; const a = (k[2] - k[0]) * (k[3] - k[1]); luas += k[4] * a / (C[i].width * C[i].height); px.push(Math.sqrt(a) / Math.max(C[i].width, C[i].height) * skala[i % skala.length] * S); } });
     px.sort((p, q) => p - q);
     return { luas: luas / D.length, px: px.length ? px[px.length >> 1] : 0 };
   }
@@ -95,19 +101,13 @@
   /* contoh: [{ besar, kecil }] canvas dari beberapa saat di video. Hasil: { skala, D } dengan D = kotak di contoh. */
   async function pilihSkala(contoh, sisiUntuk, yakin, cek) {
     const uji = async (skala) => { const C = contoh.map((c) => sisiUntuk(skala) > CFG.sisi ? c.besar : c.kecil), D = await deteksi(C, skala); cek(); return { skala, D, C, ...ukur(D, C, skala, yakin) }; };
-    const lama = ingatan();
-    if (lama) {
-      const r = await uji(lama.skala), k = r.px / lama.px;
-      if (r.luas >= Math.max(0.25, 0.6 * lama.luas) && k > 0.6 && k < 1.7) return r;            // jarak rekamnya mirip: langsung pakai
-    }
     let best = null, sebelum = null;
     for (const skala of CFG.skala) {
       const r = await uji(skala);
-      if (!best || r.luas > best.luas * CFG.lebihBaik) best = r;
-      if (best.luas >= CFG.cukup || (sebelum && r.luas < 0.8 * sebelum.luas)) break;     // sudah pas, atau sudah lewat ukuran terbaiknya
+      if (!best || r.luas > best.luas * CFG.lebihBaik || (best.px < CFG.pipaMin && r.luas > 0.95 * best.luas)) best = r;
+      if ((best.luas >= CFG.cukup && best.px >= CFG.pipaMin) || (sebelum && r.luas < 0.8 * sebelum.luas)) break;     // sudah pas, atau sudah lewat ukuran terbaiknya
       sebelum = r;
     }
-    if (best.luas > 0.1) simpanIngatan({ model: PipaML.info.id, skala: best.skala, luas: best.luas, px: best.px });
     return best;
   }
 
@@ -116,6 +116,7 @@
      onProgress(teks, 0..1); batal: { ya: false } -> isi ya = true untuk berhenti. */
   async function proses(v, opt) {
     const maju = opt.onProgress || (() => {}), batal = opt.batal || {}, t0 = performance.now(), waktu = { model: 0, baca: 0 };
+    const yakin = opt.yakin + (PipaML.info.ringan ? 0.05 : 0);          // keyakinan model ringan sedikit lebih tinggi dari aslinya
     const fps = Math.max(CFG.fpsMin, Math.min(CFG.fps, CFG.maksFrame / v.dur)), T = [];
     for (let t = 0; t < v.dur - 0.01 && T.length < CFG.maksFrame; t += 1 / fps) T.push(t);
     if (T.length < 4) throw err('pendek');
@@ -143,8 +144,9 @@
       // 1. ukuran frame, dicoba di 5 saat yang tersebar; hasilnya langsung dipakai untuk frame-frame itu
       maju('Menyiapkan', 0);
       const awal = [...new Set([0, 1, 2, 3, 4].map((i) => Math.floor((i + 0.5) * N / 5)))], contoh = [];
-      for (const i of awal) { await cari(v.el, T[i]); cek(); contoh.push({ besar: potret(v.el, besar), kecil: potret(v.el, CFG.sisi) }); }
-      const { skala, D: Da, C: Ca } = await pilihSkala(contoh, sisiUntuk, opt.yakin, cek);
+      const lompatan = [];
+      for (const i of awal) { const a = performance.now(); await cari(v.el, T[i]); lompatan.push(performance.now() - a); cek(); contoh.push({ besar: potret(v.el, besar), kecil: potret(v.el, CFG.sisi) }); }
+      const { skala, D: Da, C: Ca } = await pilihSkala(contoh, sisiUntuk, yakin, cek);
       contoh.length = 0; awal.forEach((i, q) => kirim(i, Ca[q], Da[q]));
       waktu.pilih = performance.now() - t0;
 
@@ -152,11 +154,16 @@
       const sisi = sisiUntuk(skala), m1 = PipaML.muat(v.w, v.h, Math.round(Math.max(...skala) * S)), kel = Math.max(4, m1.nx * m1.ny), sisa = T.map((_, i) => i).filter((i) => awal.indexOf(i) < 0);
       const antre = []; let habis = false, henti = false, salah = null, bangun = null, lega = null;
       const colek = () => { const f = bangun; bangun = null; if (f) f(); }, longgar = () => { const f = lega; lega = null; if (f) f(); };
+      const penuh = () => antre.length >= 2 * kel && !henti, tungguLega = async () => { while (penuh()) await new Promise((r) => { lega = r; }); }, simpanFrame = (i) => { antre.push({ i, c: potret(v.el, sisi) }); colek(); };
       (async () => {
-        for (const i of sisa) {
-          while (antre.length >= 2 * kel && !henti) await new Promise((r) => { lega = r; });
-          if (henti) return; cek(); await cari(v.el, T[i]);
-          if (henti) return; cek(); antre.push({ i, c: potret(v.el, sisi) }); colek();
+        let perlu = sisa; const lompat1 = lompatan.sort((a, b) => a - b)[lompatan.length >> 1];
+        if (v.el.requestVideoFrameCallback && lompat1 > 500 / fps) {       // melompat lebih lama daripada memutar video dua kali kecepatan
+          const ambil = (i, t) => { T[i] = t; simpanFrame(i); }, lewat = []; ambil.lewat = (i) => lewat.push(i);
+          perlu = await sambilPutar(v.el, T, sisa, ambil, penuh, tungguLega, () => henti || batal.ya); perlu = lewat.concat(perlu);
+        }
+        for (const i of perlu) {
+          await tungguLega(); if (henti) return; cek(); await cari(v.el, T[i]);
+          if (henti) return; cek(); simpanFrame(i);
         }
       })().catch((e) => { salah = e; }).finally(() => { habis = true; colek(); });
       try {
@@ -171,16 +178,10 @@
 
       // 3. peta disusun, lalu diperiksa model sekali lagi untuk mencari pipa yang belum bernomor
       let t = performance.now();
-      W.postMessage({ jenis: 'susun', yakin: opt.yakin, titik: opt.titik ? { f: 0, x: opt.titik.x * info[0].w, y: opt.titik.y * info[0].h } : null });
+      W.postMessage({ jenis: 'susun', yakin, titik: opt.titik ? { f: 0, x: opt.titik.x * info[0].w, y: opt.titik.y * info[0].h } : null });
       const P = await tungguPesan(() => { if (terima < N) maju('Mencocokkan frame', terima / N); }); waktu.peta = performance.now() - t; t = performance.now();
       maju('Memeriksa peta', 0.5);
-      const c = kanvas(P.peta), L = Math.max(c.width, c.height); let kotak = [];
-      for (const d of CFG.diameterPeta) {
-        const s = L * d / (2 * P.peta.sc);
-        if (s <= S) kotak = kotak.concat((await PipaML.detectMany([c], { side: s, conf: 0.3, iou: 0.5 }))[0]);
-        else kotak = kotak.concat((await PipaML.detect(c, { conf: 0.3, iou: 0.5, tiles: s > 1.8 * S ? 3 : 2 })).boxes.map((b) => [b.x1, b.y1, b.x2, b.y2, b.score]));
-        cek();
-      }
+      const c = kanvas(P.peta), sisiPeta = Math.min(S, Math.max(c.width, c.height) * CFG.diameterPeta / (2 * P.peta.sc)), [kotak] = await PipaML.detectMany([c], { side: sisiPeta, conf: 0.3, iou: 0.5 }); cek();
       W.postMessage({ jenis: 'isi', kotak });
       const m = await tungguPesan(); waktu.periksa = performance.now() - t;
       const R = { peta: kanvas(m.peta), pipa: m.pipa, bidang: m.bidang, frames: info, baris: m.baris, lain: m.lain, kamera: m.kamera, terpotong, ms: performance.now() - t0, waktu, skala, gerak: null };

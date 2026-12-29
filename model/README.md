@@ -1,7 +1,8 @@
 # Model pipa
 
 Folder ini berisi model machine learning untuk menghitung semua pipa: berpelindung, polos, atau campuran.
-Situs memakai berkas **`model/pipa.onnx`**.
+Situs memakai berkas **`model/pipa.onnx`**. `pipa-ringan.onnx` adalah versi 8 bit dari berkas yang sama untuk HP yang lambat;
+buat ulang dengan `python alat/ringan.py folder_gambar` setiap kali `pipa.onnx` diganti (kalau belum, berkas itu diabaikan).
 
 ## Model yang terpasang sekarang
 
