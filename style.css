@@ -65,6 +65,8 @@ main { max-width: 720px; margin: 0 auto; padding: 16px 16px 32px; display: grid;
 
 .stage { position: relative; border: 2px solid var(--line); border-radius: var(--r); background: #000; overflow: hidden; }
 #cv { display: block; width: 100%; height: auto; touch-action: pan-y; transform-origin: 0 0; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+#cvNo { position: absolute; left: 0; top: 0; pointer-events: none; }
+#cvNo[hidden] { display: none; }
 #cv.lock { touch-action: none; }
 #cv.drawing { cursor: crosshair; }
 #cv.pan { cursor: grab; }

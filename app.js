@@ -4,7 +4,7 @@
 
   const $ = (s) => document.querySelector(s);
   const el = {
-    empty: $('#empty'), stage: $('#stage'), cv: $('#cv'), busy: $('#busy'),
+    empty: $('#empty'), stage: $('#stage'), cv: $('#cv'), cvNo: $('#cvNo'), busy: $('#busy'),
     inCam: $('#inCam'), inGal: $('#inGal'), btnCam: $('#btnCam'), btnGal: $('#btnGal'), btnNew: $('#btnNew'),
     panel: $('#panel'), colorBox: $('#colorBox'), chips: $('#chips'), swatches: $('#swatches'),
     tools: Array.from(document.querySelectorAll('.tool[data-tool]')), btnMask: $('#btnMask'), hint: $('#hint'),
@@ -47,6 +47,7 @@
     auto: [], removed: new Set(), added: [], radius: null, counted: false,
     showMask: false, maskCanvas: null, busy: false,
     undo: [], z: { s: 1, tx: 0, ty: 0 },
+    noKecil: 0,                   // banyaknya nomor yang belum ditampilkan karena terlalu kecil di layar
     vid: null                     // hitung dari video: { v, R (hasil), titik, batal }
   };
 
@@ -58,6 +59,7 @@
     pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
     preset: 'Ketuk warna pelindung yang ada di tumpukan. Boleh lebih dari satu.',
     vid: 'Ada blok lain di sebelahnya? Ketuk satu pipa di blok yang mau dihitung.',
+    nomor: 'Perbesar foto untuk melihat nomor pipa yang kecil.',
     vidPilih: 'Blok dipilih. Ketuk pipa lain untuk mengganti.',
     vidArea: 'Seret di peta untuk membuat kotak. Hanya pipa di dalam kotak yang dihitung.'
   };
@@ -113,7 +115,12 @@
     if (!st.work) return;
     const ctx = el.cv.getContext('2d');
     ctx.drawImage(st.work, 0, 0);
+    lukisTanda(ctx);
+    lukisNomor();
+  }
 
+  // area hitung dan lingkaran pipa, dalam koordinat st.work
+  function lukisTanda(ctx) {
     if (st.showMask && !usesML()) {
       const mc = getMaskCanvas();
       if (mc) ctx.drawImage(mc, 0, 0);
@@ -144,7 +151,9 @@
       ctx.restore();
     }
 
-    const lw = Math.max(1, Math.max(2, st.w / 330) / Math.sqrt(z));
+    let lw = Math.max(2, st.w / 330);
+    if (!st.vid && st.radius) lw = Math.min(lw, Math.max(1, st.radius * 0.2));   // pipa kecil: garis tipis supaya nomornya terbaca
+    lw = Math.max(st.vid ? 1 : 0.5, lw / Math.sqrt(z));
     ctx.lineWidth = lw;
     ctx.strokeStyle = '#2BE37A';
     st.auto.forEach((c, i) => {
@@ -158,6 +167,107 @@
     st.added.forEach((c) => {
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
     });
+  }
+
+  /* ---------- nomor pipa di foto ---------- */
+
+  /* Urutan dibaca per baris, dari atas ke bawah lalu kiri ke kanan. Nomor selalu rapat dari 1, jadi
+     nomor terbesar = jumlah pipa, juga setelah ada yang ditambah atau dihapus. Jarak diukur terhadap
+     jari-jari pipa di sekitarnya, supaya tumpukan dengan ukuran bercampur tetap terbaca per baris. */
+  function urutNomor(P) {
+    const id = P.map((_, i) => i).sort((a, b) => P[a].y - P[b].y), sisa = new Set(id), baris = [];
+    for (const a of id) {
+      if (!sisa.has(a)) continue;
+      const row = [a]; sisa.delete(a);
+      for (const dir of [1, -1]) {                 // ikuti tetangga ke kanan lalu ke kiri: baris yang agak miring tetap satu baris
+        for (let c = a; ;) {
+          let b = -1, bd = Infinity;
+          for (const k of sisa) {
+            const r = (P[c].r + P[k].r) / 2, dx = (P[k].x - P[c].x) * dir / r, dy = Math.abs(P[k].y - P[c].y) / r;
+            if (dx > 0.7 && dx < 3.8 && dy < 0.75 && dx + 2 * dy < bd) { bd = dx + 2 * dy; b = k; }
+          }
+          if (b < 0) break;
+          row.push(b); sisa.delete(b); c = b;
+        }
+      }
+      row.sort((p, q) => P[p].x - P[q].x);
+      const m = P[row.map((i) => i).sort((p, q) => P[p].y - P[q].y)[row.length >> 1]];
+      baris.push({ row, y: m.y, r: m.r });
+    }
+    baris.sort((p, q) => p.y - q.y);
+    const out = [];
+    while (baris.length) {                         // baris yang terputus celah: potongan setinggi yang sama dibaca dari kiri
+      const p = baris[0]; let n = 1;
+      while (n < baris.length && baris[n].y - p.y < 0.6 * Math.min(p.r, baris[n].r)) n++;
+      baris.splice(0, n).sort((a, b) => P[a.row[0]].x - P[b.row[0]].x).forEach((q) => out.push(...q.row));
+    }
+    return out;
+  }
+
+  let nomor = null;                                // hasil terakhir, dihitung ulang hanya bila pipanya berubah
+  function daftarNomor() {
+    const kunci = [...st.removed].join() + '|' + st.added.map((c) => c.x + ',' + c.y).join();
+    if (!nomor || nomor.auto !== st.auto || nomor.kunci !== kunci) {
+      const P = st.auto.filter((c, i) => !st.removed.has(i)).concat(st.added);
+      nomor = { auto: st.auto, kunci, L: urutNomor(P).map((i, n) => ({ x: P[i].x, y: P[i].y, r: P[i].r, no: String(n + 1) })) };
+    }
+    return nomor.L;
+  }
+
+  // besar huruf supaya nomor muat di dalam pipa berjari-jari r
+  const hurufNomor = (r, digit) => Math.min(r, 2.7 * r / digit);
+  function tulisNomor(ctx, L, k, dx, dy, W, H, min, maks) {
+    let kecil = 0;
+    ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = 'rgba(0,0,0,.85)';
+    for (const c of L) {
+      const x = c.x * k + dx, y = c.y * k + dy, r = c.r * k, fs = Math.min(maks, hurufNomor(r, c.no.length));
+      if (fs < min) { kecil++; continue; }
+      if (x < -r || y < -r || x > W + r || y > H + r) continue;
+      ctx.font = '700 ' + fs.toFixed(1) + 'px system-ui, sans-serif'; ctx.lineWidth = fs / 4.5;
+      ctx.strokeText(c.no, x, y); ctx.fillText(c.no, x, y);
+    }
+    ctx.restore();
+    return kecil;
+  }
+
+  /* Di layar, nomor digambar di kanvas terpisah seukuran layar, bukan di foto 800 px,
+     supaya tetap tajam saat foto diperbesar. Yang terlalu kecil untuk dibaca muncul setelah diperbesar. */
+  const HURUF_MIN = 5.5;                           // px CSS
+  function lukisNomor() {
+    const cv = el.cvNo, W = el.stage.clientWidth, H = el.cv.offsetHeight, ada = !st.vid && st.counted && total() > 0 && W > 0 && H > 0;
+    cv.hidden = !ada; st.noKecil = 0;
+    if (ada) {
+      const d = Math.min(3, window.devicePixelRatio || 1), w = Math.round(W * d), h = Math.round(H * d);
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      cv.style.width = W + 'px'; cv.style.height = H + 'px';
+      const ctx = cv.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, w, h); ctx.setTransform(d, 0, 0, d, 0, 0);
+      st.noKecil = tulisNomor(ctx, daftarNomor(), W / st.w * st.z.s, st.z.tx, st.z.ty, W, H, HURUF_MIN, 26);
+    }
+    petunjukNomor();
+  }
+
+  // petunjuk memperbesar hanya mengisi tempat yang kosong, tidak menimpa petunjuk alat yang sedang dipakai
+  function petunjukNomor() {
+    if (el.hint.textContent && el.hint.textContent !== HINTS.nomor) return;
+    el.hint.textContent = st.noKecil ? HINTS.nomor : '';
+    el.hintRow.hidden = !el.hint.textContent && el.btnUndo.hidden && el.btnClearArea.hidden;
+  }
+
+  /* Foto untuk diunduh: diambil dari foto asli, cukup besar supaya nomor pipa kecil terbaca. */
+  function fotoBernomor() {
+    const L = daftarNomor(), asli = (st.src.naturalWidth || st.w) / st.w;
+    const f = L.map((c) => hurufNomor(c.r, c.no.length)).sort((a, b) => a - b), kecil = f.length ? f[Math.floor(f.length * 0.1)] : 20;
+    const k = Math.min(Math.max(asli, 2), Math.max(Math.min(asli, 2), 15 / kecil), Math.sqrt(12e6 / (st.w * st.h)));   // paling besar 12 megapiksel
+    const c = document.createElement('canvas'); c.width = Math.round(st.w * k); c.height = Math.round(st.h * k);
+    const x = c.getContext('2d'), tool = st.tool, z = st.z;
+    x.drawImage(st.src, 0, 0, c.width, c.height);
+    st.tool = null; st.z = { s: 1, tx: 0, ty: 0 };
+    x.save(); x.scale(k, k); lukisTanda(x); x.restore();
+    st.tool = tool; st.z = z;
+    tulisNomor(x, L, k, 0, 0, c.width, c.height, 0, Infinity);
+    return c;
   }
 
   // nomor pipa di peta video, dan tanda blok yang dipilih di frame pertama
@@ -828,7 +938,7 @@
     const needColor = !ml && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = vid && !peta ? (st.vid.titik ? HINTS.vidPilih : HINTS.vid)
       : st.tool === 'area' ? (st.roi ? HINTS.areaEdit : vid ? HINTS.vidArea : HINTS.area)
-      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : '';
+      : st.tool ? HINTS[st.tool] : pick ? HINTS.pick : needColor ? HINTS.preset : st.noKecil ? HINTS.nomor : '';
     el.btnUndo.hidden = !st.undo.length;
     el.btnClearArea.hidden = !st.roi;
     el.hintRow.hidden = !el.hint.textContent && el.btnUndo.hidden && el.btnClearArea.hidden;
@@ -953,7 +1063,7 @@
     return 'Warna pelindung: otomatis';
   }
 
-  // foto atau peta dengan lingkaran dan nomor, tanpa pegangan kotak dan dengan garis ukuran normal
+  // peta video dengan lingkaran dan nomor, tanpa pegangan kotak dan dengan garis ukuran normal
   function petaBersih() {
     const keepTool = st.tool, keepZ = st.z, c = document.createElement('canvas');
     st.tool = null; st.z = { s: 1, tx: 0, ty: 0 }; render(); c.width = st.w; c.height = st.h; c.getContext('2d').drawImage(el.cv, 0, 0);
@@ -961,11 +1071,12 @@
   }
   const slug = (note) => note ? '-' + note.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) : '';
 
-  /* Gambar yang disimpan: foto dengan lingkaran, lalu pita di bawahnya berisi
+  /* Gambar yang disimpan: foto dengan lingkaran dan nomor, lalu pita di bawahnya berisi
      jumlah pipa, catatan, dan waktu. Pita di bawah foto supaya tidak menutupi pipa. */
   el.btnPng.addEventListener('click', () => {
     if (!st.work) return;
-    const w = st.w, pad = Math.round(w * 0.03);
+    const isi = st.vid ? petaBersih() : fotoBernomor();
+    const w = isi.width, pad = Math.round(w * 0.03);
     const fsN = Math.round(w / 13), fsT = Math.round(w / 30), fsD = Math.round(w / 42);
     const FONT = 'Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif';
     const tmp = document.createElement('canvas').getContext('2d');
@@ -975,11 +1086,11 @@
     const lh = Math.round(fsT * 1.3);
     const band = pad + fsN + (lines.length ? Math.round(pad * 0.5) + lines.length * lh : 0) + Math.round(pad * 0.5) + fsD + pad;
 
-    const c = document.createElement('canvas'); c.width = w; c.height = st.h + band;
+    const c = document.createElement('canvas'); c.width = w; c.height = isi.height + band;
     const x = c.getContext('2d');
-    x.drawImage(petaBersih(), 0, 0);
+    x.drawImage(isi, 0, 0);
 
-    const y0 = st.h;
+    const y0 = isi.height;
     x.fillStyle = '#2A2E33'; x.fillRect(0, y0, w, band);
     x.fillStyle = '#F5B800'; x.fillRect(0, y0, w, Math.max(4, Math.round(w / 200)));   // garis kuning pemisah
     x.textBaseline = 'top';
@@ -997,7 +1108,9 @@
     x.font = '400 ' + fsD + 'px ' + FONT; x.fillStyle = '#A9AEB3';
     x.fillText(new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) + '  ·  ' + modeLabel(), pad, y);
 
-    c.toBlob((bl) => download(bl, 'hitung-pipa-' + total() + slug(note) + '-' + stamp() + '.png'), 'image/png');
+    const nama = 'hitung-pipa-' + total() + slug(note) + '-' + stamp();
+    if (st.vid) c.toBlob((bl) => download(bl, nama + '.png'), 'image/png');
+    else c.toBlob((bl) => download(bl, nama + '.jpg'), 'image/jpeg', 0.92);       // foto besar: JPG supaya ringan dikirim
   });
 
   async function download(blob, name) {

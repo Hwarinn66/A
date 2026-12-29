@@ -40,8 +40,8 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 1. Ambil foto tumpukan dari depan, tegak lurus ke ujung pipa.
 2. Ketuk **Hitung pipa**. Pipa berpelindung dan polos dihitung sekaligus, jadi jenisnya tidak perlu dipilih.
 3. Kalau ada benda lain yang ikut terhitung, pakai **Batasi area**: seret di foto untuk membuat kotak. Kotak bisa digeser dari bagian dalamnya, dan ukurannya diubah dari sudut atau sisinya. Hasil dihitung ulang otomatis setiap kotak berubah. **Hapus area** mengembalikan hitungan ke seluruh foto.
-4. Periksa lingkaran di foto. Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
-5. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah ketuk bisa dibatalkan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**. Pipa yang ditambah mengikuti ukuran pipa terdekat.
+4. Periksa lingkaran di foto. Tiap pipa diberi nomor, dibaca per baris dari kiri atas, dan nomor terbesarnya sama dengan jumlah pipa. Nomor pipa yang kecil muncul setelah foto diperbesar. Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
+5. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah ketuk bisa dibatalkan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**. Nomornya menyesuaikan sendiri. Gambar yang diunduh memakai resolusi foto asli (paling besar 12 megapiksel) supaya semua nomor terbaca. Pipa yang ditambah mengikuti ukuran pipa terdekat.
 
 ## Cara cadangan: Warna pelindung
 
