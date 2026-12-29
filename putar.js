@@ -122,9 +122,9 @@
         L.push({ no: p.id != null ? String(R.pipa[p.id].no) : '+', K });
       }
     }
-    // pipa mulai bernomor saat pertama kali cukup dekat dan utuh terlihat. "Cukup dekat" menurut ukuran pipa yang lazim
-    // di video ini, supaya rekaman yang diambil dari agak jauh tidak kosong
-    let dekat = 0.29, lebar = 0.12;
+    // pipa mulai bernomor saat pertama kali sebagian besar ujungnya terlihat dan tidak terlalu kecil. Ukurannya menurut
+    // pipa yang lazim di video ini, supaya rekaman yang diambil dari agak jauh tidak kosong
+    const LIHAT = 0.55; let dekat = 0.16, lebar = 0.06;
     for (const q of L) {
       q.lihat = []; q.hm = q.wm = 0;
       for (const c of S) {
@@ -132,15 +132,15 @@
         q.lihat.push([c, v, w, h]); if (v > 0.98) { q.hm = Math.max(q.hm, h); q.wm = Math.max(q.wm, w); }
       }
     }
-    if (L.some((q) => q.hm)) { dekat = Math.min(dekat, 0.62 * P.median(L.map((q) => q.hm).filter((v) => v))); lebar = Math.min(lebar, 0.4 * P.median(L.map((q) => q.wm).filter((v) => v))); }
+    if (L.some((q) => q.hm)) { dekat = Math.min(dekat, 0.45 * P.median(L.map((q) => q.hm).filter((v) => v))); lebar = Math.min(lebar, 0.25 * P.median(L.map((q) => q.wm).filter((v) => v))); }
     for (const q of L) {
       let cad = 0; q.lahir = S[S.length - 1];
-      for (const [c, v, w, h] of q.lihat) { if (v > 0.9 && h >= dekat && w >= lebar) { q.lahir = c; break; } const n = v * Math.min(h, 0.3); if (n > cad) { cad = n; q.lahir = c; } }
+      for (const [c, v, w, h] of q.lihat) { if (v > LIHAT && h >= dekat && w >= lebar) { q.lahir = c; break; } const n = v * Math.min(h, 0.3); if (n > cad) { cad = n; q.lahir = c; } }
       q.t = F[q.lahir].t; q.lihat = null;
-      // masuk gambar di antara dua potongan: bernomor sejak saat ia utuh terlihat, tidak menunggu potongan berikutnya
+      // masuk gambar di antara dua potongan: bernomor sejak saat ia terlihat, tidak menunggu potongan berikutnya
       const i = S.indexOf(q.lahir), p = S[i - 1], sela = i > 0 ? q.t - F[p].t : 9, j = 4 * q.lahir;
-      if (sela < 1 && P.tampak(q.K, j, ...ukuran(q.lahir)) > 0.9 && (isNaN(q.K[4 * p]) ? diLuar(q, p, q.lahir) : P.tampak(q.K, 4 * p, ...ukuran(p)) <= 0.9)) {
-        for (let u = 0; u < 1; u += 0.1) { const k = Float64Array.from(q.K.subarray(j, j + 4)); if (P.geser(sebagian(P.inv(antar(p)), 1 - u), k) && P.tampak(k, 0, ...ukuran(q.lahir)) > 0.9) { q.t = F[p].t + u * sela; break; } }
+      if (sela < 1 && P.tampak(q.K, j, ...ukuran(q.lahir)) > LIHAT && (isNaN(q.K[4 * p]) ? diLuar(q, p, q.lahir) : P.tampak(q.K, 4 * p, ...ukuran(p)) <= LIHAT)) {
+        for (let u = 0; u < 1; u += 0.1) { const k = Float64Array.from(q.K.subarray(j, j + 4)); if (P.geser(sebagian(P.inv(antar(p)), 1 - u), k) && P.tampak(k, 0, ...ukuran(q.lahir)) > LIHAT) { q.t = F[p].t + u * sela; break; } }
       }
     }
 
@@ -197,7 +197,7 @@
       x.drawImage(sumber, 0, 0, W, H); if (!S.length) return 0;
       const s = Math.max(W, H) / 2, D = []; let n = 0; for (const q of L) if (q.t <= t + 1e-3) n++;
       for (const { q, b } of kotakDi(t, abu(sumber))) {
-        const bw = b[2] - b[0], bh = b[3] - b[1]; if (bh < 0.32 * dekat || bw < 0.31 * lebar || P.tampak(b, 0, W / 2 / s, H / 2 / s) < 0.3) continue;
+        const bw = b[2] - b[0], bh = b[3] - b[1]; if (bh < 0.6 * dekat || bw < 0.6 * lebar || P.tampak(b, 0, W / 2 / s, H / 2 / s) < 0.3) continue;
         const X = b[0] * s + W / 2, Y = b[1] * s + H / 2, w = bw * s, h = bh * s; D.push({ q, X, Y, w, h, nx: (Math.max(0, X) + Math.min(W, X + w)) / 2, ny: (Math.max(0, Y) + Math.min(H, Y + h)) / 2 });      // nomor di tengah bagian yang terlihat
       }
       const lw = Math.max(1.6, Math.min(W, H) / 300); D.sort((a, b) => a.h - b.h);
