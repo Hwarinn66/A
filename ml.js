@@ -336,6 +336,39 @@
     return all.filter((b, i) => ok[i]);
   }
 
+  /* Buang kotak palsu di luar tumpukan. Bayangan di bawah tumpukan dan badan pipa tumpukan sebelah kadang
+     mirip ujung pipa, tapi letaknya selalu di luar tumpukan. Karena itu dua macam kotak dibuang:
+     - di sisi luar tumpukan (separuh sekelilingnya kosong) dan keyakinannya hanya sedikit di atas ambang;
+     - terpotong tepi foto dan terpisah jauh dari pipa lain.
+     Hanya untuk foto tumpukan dari jauh. Di foto jarak dekat, pipa asli pun sering renggang dan terpotong tepi. */
+  function pinggir(all, conf, roi) {
+    const n = all.length, L = Math.max(roi.w, roi.h); if (n < 5) return all;
+    const tengah = (a) => a.sort((p, q) => p - q)[n >> 1];
+    const P = all.map((b) => ({ b, s: Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1)), x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, pisah: Infinity, arah: [] }));
+    if (tengah(P.map((p) => p.s)) > 0.042 * L) return all;
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+      const p = P[i], q = P[j], dx = q.x - p.x, dy = q.y - p.y, k = Math.hypot(dx, dy) / Math.sqrt(p.s * q.s);
+      const g = Math.hypot(Math.max(p.b.x1 - q.b.x2, q.b.x1 - p.b.x2, 0), Math.max(p.b.y1 - q.b.y2, q.b.y1 - p.b.y2, 0));
+      p.pisah = Math.min(p.pisah, g / q.s); q.pisah = Math.min(q.pisah, g / p.s);      // jarak antarkotak, dalam ukuran pipa tetangganya
+      if (k > 0.45 && k < 1.9) { p.arah.push(Math.atan2(dy, dx)); q.arah.push(Math.atan2(-dy, -dx)); }
+    }
+    const renggang = tengah(P.map((p) => p.pisah));
+    return all.filter((b, i) => {
+      const p = P[i];
+      if (Math.min(b.x1 - roi.x, b.y1 - roi.y, roi.x + roi.w - b.x2, roi.y + roi.h - b.y2) < 0.02 * p.s && p.pisah > 0.8 + renggang) return false;
+      if (b.score >= 1.4 * conf) return true;
+      const a = p.arah.sort((x, y) => x - y); let celah = 2 * Math.PI, ke = a.length ? a[0] + Math.PI : 0;
+      if (a.length > 1) {
+        celah = a[0] + 2 * Math.PI - a[a.length - 1]; ke = a[a.length - 1] + celah / 2;
+        for (let k = 1; k < a.length; k++) if (a[k] - a[k - 1] > celah) { celah = a[k] - a[k - 1]; ke = a[k - 1] + celah / 2; }
+      }
+      if (celah <= Math.PI) return true;
+      // sisi kosongnya harus masih di dalam gambar; kalau tidak, tetangganya bisa saja di luar gambar
+      const x = p.x + 1.5 * p.s * Math.cos(ke), y = p.y + 1.5 * p.s * Math.sin(ke);
+      return x < roi.x || y < roi.y || x > roi.x + roi.w || y > roi.y + roi.h;
+    });
+  }
+
   /* ---------- deteksi ---------- */
 
   /* src: <img> atau <canvas>. opsi:
@@ -407,7 +440,7 @@
       return cx >= roi.x && cx <= roi.x + roi.w && cy >= roi.y && cy <= roi.y + roi.h;
     });
     all.forEach((b) => { delete b.t; });
-    if (opt.sizeFilter !== false) all = saring(all);
+    if (opt.sizeFilter !== false) all = pinggir(saring(all), conf, roi);
     return { boxes: all, ms: performance.now() - t0, tiles: tiles.length };
   }
 
@@ -463,6 +496,6 @@
     get info() { return info; },
     get loaded() { return !!session; },
     config: CFG,
-    _test: { decode, nms, makeTiles, saring, onnxMeta, parseNames }
+    _test: { decode, nms, makeTiles, saring, pinggir, onnxMeta, parseNames }
   };
 })(window);
