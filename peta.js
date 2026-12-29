@@ -139,6 +139,14 @@
     return q > 1e-6 ? c2 : -1;            // > 0: di depan kamera dan seluruh lingkaran terlihat wajar
   }
 
+  /* Ujung pipa di lapangan maju-mundur. Letak pipa [x, y, z]: z = maju atau mundurnya dari bidang peta, dalam jari-jari
+     pipa. Bidang sejajar sejauh z punya homografi yang sama, hanya kolom ketiganya bergeser z kali arah tegak lurus. */
+  function tegak(h, f) {
+    const a0 = h[0] / f, a1 = h[3] / f, a2 = h[6], b0 = h[1] / f, b1 = h[4] / f, b2 = h[7], l = Math.sqrt(Math.hypot(a0, a1, a2) * Math.hypot(b0, b1, b2)) || 1;
+    return [(a1 * b2 - a2 * b1) / l * f, (a2 * b0 - a0 * b2) / l * f, (a0 * b1 - a1 * b0) / l];
+  }
+  const angkat = (h, n, z, o) => { o = o || new Float64Array(9); for (let i = 0; i < 9; i++) o[i] = h[i]; if (z) { o[2] += z * n[0]; o[5] += z * n[1]; o[8] += z * n[2]; } return o; };
+
   /* ---------- merapikan letak kamera dan pipa bersama-sama ---------- */
 
   function chol(A, n) {                  // A (segitiga bawah) -> L, di tempat
@@ -507,6 +515,155 @@
       M.obs = M.obs.filter((o) => { o.k = map[o.k] < 0 && ke != null ? map[ke] : map[o.k]; return o.k >= 0; });
       for (const [j, k] of milik) { if (map[k] < 0) milik.delete(j); else milik.set(j, map[k]); }
     }
+    /* Ujung pipa maju-mundur, jadi letaknya di peta datar bergeser saat kamera berpindah sudut: satu pipa bisa terbaca
+       dua, atau disangka pipa sebelahnya. Di sini tiap pipa diberi kedalaman, lalu semua kotak dicocokkan ulang. */
+    function dalami() {
+      const X = M.X, g = new Float64Array(4), SIG = 0.06; let NH;
+      const siap = () => { NH = M.H.map((h) => h ? tegak(h, M.f) : null); };
+      // titik tengah dan ukuran kotak o. Sisi yang terpotong tepi gambar diganti ukuran pipa menurut letaknya di p
+      const q0 = new Float64Array(4), hq = new Float64Array(9);
+      const uv = (o, p) => {
+        const b = o.b, m = o.m; let u = (b[0] + b[2]) / 2, v = (b[1] + b[3]) / 2, s = Math.max(b[2] - b[0], b[3] - b[1]);
+        if (m && !o.penuh && p && bbox(angkat(M.H[o.c], NH[o.c], p[2], hq), p[0], p[1], q0, 0) > 0) {
+          const w = (q0[2] - q0[0]) / 2, h = (q0[3] - q0[1]) / 2; s = 2 * Math.max(w, h);
+          if (!(m[0] && m[2])) u = m[0] ? b[0] + w : m[2] ? b[2] - w : (q0[0] + q0[2]) / 2; if (!(m[1] && m[3])) v = m[1] ? b[1] + h : m[3] ? b[3] - h : (q0[1] + q0[3]) / 2;
+        }
+        return [u, v, s];
+      };
+      const jarak = (o, p) => {                    // meleset berapa ukuran kotak bila pipa ada di p
+        const h = M.H[o.c], n = NH[o.c], z = p[2], w = h[6] * p[0] + h[7] * p[1] + h[8] + z * n[2], [u, v, s] = uv(o, p);
+        return w > 0 ? Math.hypot((h[0] * p[0] + h[1] * p[1] + h[2] + z * n[0]) / w - u, (h[3] * p[0] + h[4] * p[1] + h[5] + z * n[1]) / w - v) / s : 9;
+      };
+      /* letak dan kedalaman yang paling cocok dengan kotak O; z0: dugaan kedalaman dari pipa di sekitarnya */
+      function paskan(O, p0, z0, tetap) {
+        let p = [p0[0], p0[1], p0[2] != null ? p0[2] : z0];
+        for (let it = 0; it < 6; it++) {
+          const A = new Float64Array(6), r = new Float64Array(3), kz = tetap ? 1e6 : Math.max(it < 1 ? 0.02 : 0.0015, 0.0006 * O.length); A[5] = kz; r[2] = kz * z0;
+          for (const o of O) {
+            const h = M.H[o.c], n = NH[o.c], [u, v, s] = uv(o, p), w = h[6] * p[0] + h[7] * p[1] + h[8] + p[2] * n[2]; if (!(w > 0)) continue;
+            const e = it ? jarak(o, p) : 0, k = (o.w || 1) / (1 + (e / SIG) ** 2) / (w * s) ** 2;
+            for (let a = 0; a < 2; a++) {
+              const t = a ? v : u, j = 3 * a, x = h[j] - t * h[6], y = h[j + 1] - t * h[7], q = n[a] - t * n[2], b = t * h[8] - h[j + 2];
+              A[0] += k * x * x; A[1] += k * x * y; A[2] += k * y * y; A[3] += k * x * q; A[4] += k * y * q; A[5] += k * q * q; r[0] += k * x * b; r[1] += k * y * b; r[2] += k * q * b;
+            }
+          }
+          const S = Float64Array.from([A[0], A[1], A[3], A[1], A[2], A[4], A[3], A[4], A[5]]), I = inv(S), q = [0, 1, 2].map((i) => I[3 * i] * r[0] + I[3 * i + 1] * r[1] + I[3 * i + 2] * r[2]);
+          if (!q.every(isFinite)) break; q[2] = Math.max(-8, Math.min(8, q[2])); p = q;
+        }
+        return p;
+      }
+      /* Pipa yang hanya terlihat dari satu arah tidak ketahuan kedalamannya. Pegangannya: pusat dua pipa tidak mungkin
+         lebih dekat dari satu garis tengah, jadi kedalamannya digeser sampai tidak lagi menembus pipa di sekitarnya */
+      function renggangkan(O, p, lewat) {
+        const dekat = (q) => { let d = 9; X.forEach((r, k) => { if (k !== lewat) d = Math.min(d, Math.hypot(r[0] - q[0], r[1] - q[1])); }); return d; }, sisa = (q) => median(O.map((o) => jarak(o, q)));
+        const e0 = sisa(p); let b = p, bv = 0.12 * Math.max(0, 1.7 - dekat(p)); if (bv < 0.02) return p;
+        for (let z = -6; z <= 6; z += 0.5) { const q = paskan(O, [p[0], p[1], p[2] + z], p[2] + z, true), v = 0.12 * Math.max(0, 1.7 - dekat(q)) + Math.max(0, sisa(q) - e0) + 0.004 * Math.abs(z); if (v < bv) { bv = v; b = q; } }
+        return b;
+      }
+      const per = () => { const L = X.map(() => []); for (const o of M.obs) L[o.k].push(o); return L; };
+      const zDekat = (p, lewat) => { const L = []; X.forEach((q, k) => { if (k !== lewat && q[2] != null) L.push([Math.hypot(q[0] - p[0], q[1] - p[1]), q[2]]); }); L.sort((a, b) => a[0] - b[0]); return L.length ? median(L.slice(0, 5).map((q) => q[1])) : 0; };
+      function pasSemua() {
+        siap(); const L = per().map((a) => { const b = a.filter((o) => o.penuh); return b.length ? b : a; });
+        X.forEach((p, k) => { if (L[k].length < 3) return; const q = paskan(L[k], p, p[2] != null ? 0.5 * p[2] : 0); p[0] = q[0]; p[1] = q[1]; p[2] = q[2]; });
+        X.forEach((p, k) => { if (L[k].length < 3) p[2] = zDekat(p, k); });
+      }
+      function rapikanDalam() {                    // kamera dirapikan lagi, kali ini kedalaman pipa ikut diperhitungkan
+        const b0 = new Float64Array(4), b1 = new Float64Array(4), hz = new Float64Array(9);
+        const O = M.obs.map((o) => { const p = X[o.k], h = M.H[o.c]; if (!p[2] || bbox(h, p[0], p[1], b0, 0) <= 0 || bbox(angkat(h, NH[o.c], p[2], hz), p[0], p[1], b1, 0) <= 0) return o; const x = (b1[0] + b1[2] - b0[0] - b0[2]) / 2, y = (b1[1] + b1[3] - b0[1] - b0[3]) / 2, qx = (b0[2] - b0[0]) / (b1[2] - b1[0]), qy = (b0[3] - b0[1]) / (b1[3] - b1[1]), cx = (o.b[0] + o.b[2]) / 2 - x, cy = (o.b[1] + o.b[3]) / 2 - y, w = (o.b[2] - o.b[0]) / 2 * qx, t = (o.b[3] - o.b[1]) / 2 * qy; return { ...o, b: [cx - w, cy - t, cx + w, cy + t] }; });
+        const Q = { H: M.H, X: X.map((p) => [p[0], p[1]]), obs: O, tie: M.tie, f: M.f }; rapikan(Q, cams, 8, 4); Q.X.forEach((p, k) => { X[k][0] = p[0]; X[k][1] = p[1]; });
+      }
+      const alat = () => { siap(); const J = penaksir(M.H, X, N, M.f); for (const o of M.obs) if (o.penuh) J.catat(o.c, o.k, o.b); return J; };
+      const bingkai = (c) => { const f = frames[c], m = Math.max(f.w, f.h); return [f.w / m, f.h / m]; };
+      const masuk = (b, ax, ay) => [Math.max(-ax, b[0]), Math.max(-ay, b[1]), Math.min(ax, b[2]), Math.min(ay, b[3])];
+      function cocokkan() {                        // semua kotak -> pipa, satu lawan satu, menurut letak berkedalaman
+        const J = alat(), O = [];
+        for (const c of cams) {
+          const [ax, ay] = bingkai(c), d = D[c], C = [];
+          for (let k = 0; k < X.length; k++) {
+            if (!J.taksir(c, k, X[k], g, true) || tampak(g, 0, ax, ay) < 0.1) continue; const q = masuk(g, ax, ay);
+            for (let i = 0; i < d.length; i++) { const u = iou(d[i].b, d[i].penuh ? g : q, 0) * (0.6 + 0.4 * d[i].s); if (u > (d[i].penuh ? 0.33 : 0.4)) C.push([u, i, k]); }
+          }
+          C.sort((a, b) => b[0] - a[0]); const ud = new Set(), uk = new Set(); for (const [, i, k] of C) { if (ud.has(i) || uk.has(k)) continue; ud.add(i); uk.add(k); O.push(amati(c, k, i)); }
+        }
+        M.obs = O;
+      }
+      log('dalam: awal', X.length); pasSemua(); rapikanDalam(); pasSemua(); rapikanDalam(); pasSemua();
+      for (let putar = 0; putar < 3; putar++) {
+        cocokkan(); pasSemua(); log('dalam: cocok', putar, M.obs.length); satukan(); bongkar(); susulkan();
+      }
+      cocokkan(); pasSemua(); satukan(); for (let i = 0; i < 2 && saring(); i++) { cocokkan(); pasSemua(); satukan(); } log('dalam: akhir', X.length, M.obs.length);
+
+      /* Dua catatan pipa yang tidak pernah terlihat bersamaan dan kotaknya cocok untuk satu letak yang sama */
+      function satukan() {
+        for (;;) {
+          const L = per(), fr = L.map((a) => new Map(a.map((o) => [o.c, o]))), P = [], utuh = L.map((a) => { const b = a.filter((o) => o.penuh); return b.length ? b : a; }), tengah = (O, t) => median(O.map((o) => jarak(o, t)));
+          for (let p = 0; p < X.length; p++) for (let q = p + 1; q < X.length; q++) {
+            // pipa yang terlihat dari satu arah saja kedalamannya kasar, jadi kembarannya bisa tercatat agak jauh
+            const d = Math.hypot(X[p][0] - X[q][0], X[p][1] - X[q][1]); if (d > 5 || !utuh[p].length || !utuh[q].length || (d > 2.6 && tengah(utuh[p], X[q]) > 0.6 && tengah(utuh[q], X[p]) > 0.6)) continue;
+            let n = 0; for (const [c, o] of fr[p]) { const r = fr[q].get(c); if (r && iou(o.b, r.b, 0) < 0.4) n++; } if (n > 0.2 * Math.min(fr[p].size, fr[q].size)) continue;
+            const O = utuh[p].concat(utuh[q]); if (O.length < 2) continue; const w = fr[p].size >= fr[q].size ? p : q, t = paskan(O, X[w], X[w][2] || 0), m = Math.max(tengah(utuh[p], t), tengah(utuh[q], t)) + 0.03 * Math.max(0, Math.abs(t[2] - zDekat(t, w)) - 0.7);
+            if (m < (d < 1.3 && !n ? 0.22 : 0.13)) P.push([m, w, w === p ? q : p, t]);      // sedekat itu dan tidak pernah tampak bersamaan: pasti pipa yang sama
+          }
+          if (!P.length) return; P.sort((a, b) => a[0] - b[0]); const kena = new Set(), buang = new Set();
+          for (const [, w, l, t] of P) { if (kena.has(w) || kena.has(l)) continue; kena.add(w); kena.add(l); X[w][0] = t[0]; X[w][1] = t[1]; X[w][2] = t[2]; const ada = fr[w]; M.obs = M.obs.filter((o) => { if (o.k !== l) return true; if (ada.has(o.c)) return false; o.k = w; return true; }); buang.add(l); }
+          log('dalam: disatukan', buang.size); hapus(buang);
+        }
+      }
+      /* Kotak yang belum punya pipa: dikumpulkan per jejak, jejak yang cocok untuk satu letak disatukan, lalu jadi pipa baru */
+      function susulkan() {
+        const J = alat(), punya = D.map(() => new Set()), terisi = D.map(() => []), G = new Map(); for (const o of M.obs) { punya[o.c].add(o.i); terisi[o.c].push(o.b); }
+        for (const c of cams) D[c].forEach((d, i) => {
+          if (punya[c].has(i) || !d.penuh) return; const hi = inv(M.H[c]), p = ap(hi, (d.b[0] + d.b[2]) / 2, (d.b[1] + d.b[3]) / 2); if (!isFinite(p[0])) return;
+          const j = akar(dasar[c] + i); if (!G.has(j)) G.set(j, []); G.get(j).push({ c, i, x: p[0], y: p[1], s: d.s, b: d.b, w: d.s });
+        });
+        const K = [];
+        for (const L of [...G.values()].sort((p, q) => q.length - p.length)) {
+          const m = [median(L.map((o) => o.x)), median(L.map((o) => o.y))], z0 = zDekat(m, -1), fr = new Set(L.map((o) => o.c)); let b = null;
+          for (const k of K) { if (Math.hypot(k.p[0] - m[0], k.p[1] - m[1]) > 3.5) continue; let n = 0; for (const c of fr) if (k.fr.has(c)) n++; if (n > 0.1 * fr.size) continue; const t = paskan(k.L.concat(L), k.p, z0), e = Math.max(median(k.L.map((o) => jarak(o, t))), median(L.map((o) => jarak(o, t)))); if (e < 0.12 && (!b || e < b.e)) b = { e, k, t }; }
+          if (b) { b.k.L = b.k.L.concat(L.filter((o) => !b.k.fr.has(o.c))); for (const c of fr) b.k.fr.add(c); b.k.p = paskan(b.k.L, b.t, z0); } else K.push({ L: L.slice(), fr, p: paskan(L, [m[0], m[1], z0], z0) });
+        }
+        let n = 0;
+        for (const { L, p: awal } of K.sort((a, b) => b.L.length - a.L.length)) {
+          if (L.length < 2 || !L.some((o) => o.s >= CFG.yakin) || (L.length < 3 && (L[0].s + L[1].s < 1.2 || L[0].s < 0.5 || L[1].s < 0.5))) continue;
+          const p = renggangkan(L, awal, -1), lepas = X.every((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) > 1.45);
+          if (L.filter((o) => jarak(o, p) < 0.2).length < Math.max(2, 0.6 * L.length)) continue;
+          if (L.filter((o) => { J.taksir(o.c, -1, p, g); return iou(g, o.b, 0) > 0.4; }).length < Math.max(2, 0.5 * L.length)) continue;      // ukurannya harus wajar
+          if (L.filter((o) => !terisi[o.c].some((b) => iou(b, o.b, 0) > (lepas ? 0.5 : 0.3))).length < Math.max(2, 0.6 * L.length)) continue;
+          const k = X.length; X.push(p.slice()); for (const o of L) { terisi[o.c].push(o.b); M.obs.push(amati(o.c, k, o.i)); } n++;
+        }
+        log('dalam: susulan', n);
+      }
+      /* Bukti tiap pipa: di berapa potongan ia terlihat (dan seyakin apa) dibanding di berapa potongan ia seharusnya
+         terlihat. Yang tertutup pipa lain yang lebih menonjol tidak dihitung. */
+      function bukti() {
+        const J = alat(), T = X.map(() => ({ kena: [], luput: 0, tutup: 0 }));
+        for (const c of cams) {
+          const [ax, ay] = bingkai(c), ada = new Map(); for (const o of M.obs) if (o.c === c) ada.set(o.k, o);
+          for (let k = 0; k < X.length; k++) {
+            const o = ada.get(k); if (o) { T[k].kena.push(D[c][o.i].s * (o.penuh ? 1 : 0.8)); continue; }
+            if (!J.taksir(c, k, X[k], g) || tampak(g, 0, ax, ay) < 0.85) continue;
+            if (J.tutup(c, k, g) > 0.45) T[k].tutup++; else T[k].luput++;
+          }
+        }
+        return T;
+      }
+      /* Pipa yang kotak-kotaknya tidak cocok untuk satu letak (campuran beberapa pipa) dibongkar, kotaknya dibebaskan */
+      function bongkar() {
+        const L = per(), S = new Set(); X.forEach((p, k) => { const O = L[k].filter((o) => o.penuh); if (O.length >= 3 && O.filter((o) => jarak(o, p) < 0.2).length < 0.7 * O.length) S.add(k); }); hapus(S); log('dalam: dibongkar', S.size);
+      }
+      /* Buang yang buktinya lemah: sering luput padahal seharusnya terlihat, selalu samar, atau menembus pipa lain yang
+         lebih pasti (pusat dua pipa tidak mungkin lebih dekat dari kira-kira satu garis tengah) */
+      function saring() {
+        const T = bukti(), v = T.map((t) => t.kena.reduce((a, s) => a + Math.max(-0.3, Math.min(1.6, 4 * (s - CFG.yakin))), 0) - 0.2 * t.luput - 0.05 * t.tutup), sah = [], buang = new Set();
+        for (const k of v.map((_, k) => k).sort((a, b) => v[b] - v[a])) { let d = 9; for (const q of sah) d = Math.min(d, Math.hypot(X[q][0] - X[k][0], X[q][1] - X[k][1])); if (v[k] - 3 * Math.max(0, 1.3 - d) >= 0) sah.push(k); else buang.add(k); }
+        const Y = letakDatar(); M.palsu = (M.palsu || []).concat([...buang].map((k) => Y[k])); hapus(buang); log('dalam: tersaring', buang.size); return buang.size;
+      }
+    }
+    /* Letak tiap pipa di peta datar, seperti yang tampak di gambar: titik tengah kotaknya, tanpa kedalaman */
+    function letakDatar() {
+      const L = M.X.map(() => [[], []]); for (const o of M.obs) if (o.penuh) { const p = ap(inv(M.H[o.c]), (o.b[0] + o.b[2]) / 2, (o.b[1] + o.b[3]) / 2); if (isFinite(p[0])) { L[o.k][0].push(p[0]); L[o.k][1].push(p[1]); } }
+      return L.map((q, k) => q[0].length ? q.map(median) : M.X[k].slice(0, 2));
+    }
     function lepas() { const n = new Int32Array(M.X.length); for (const o of M.obs) n[o.k]++; return n; }
 
     tambah(ref); rapikan(M, cams, 20, 25);
@@ -544,10 +701,10 @@
     for (let it = 0, t = 0, n = 1; it < 40 && t < 3; it++) { if (n) rapikan(M, cams, 20, 6); n = ritsleting([0.5, 0.7, 0.85][t]); log('ritsleting', it, t, n, 'pipa', M.X.length); t = n ? 0 : t + 1; }
 
     // 3. rapikan, buang kembaran, cari pipa yang belum masuk, ulangi
-    const RT = 8;
+    const RT = 4;
     for (let it = 0; it < RT; it++) {
       prog(0.6 + 0.4 * it / RT);
-      rapikan(M, cams, it < 3 ? 20 : 8, it < 3 ? 10 : 8); gabung(it < 4 ? 0.6 : 0.85); assign(cams);
+      rapikan(M, cams, it < 3 ? 20 : 8, it < 3 ? 10 : 8); gabung(it < 1 ? 0.6 : 0.85); assign(cams);
       if (it < RT - 1) {
         let U = []; for (const c of cams) U = U.concat(calon(c, CFG.lemah).filter((q) => q.m > 1.45 && q.m < 2.9));
         while (U.length) {
@@ -565,50 +722,21 @@
     }
     { const n = lepas(), min = Math.min(CFG.minLihat, Math.max(1, cams.length >> 2)), S = new Set(); n.forEach((v, k) => { if (v < min) S.add(k); }); hapus(S); }
 
-    // Kotak yang berulang kali terlihat tapi belum punya pipa: letaknya di peta berimpit dengan pipa lain karena
-    // ujungnya maju atau mundur. Bila pernah terlihat bersamaan sebagai dua kotak, itu memang pipa lain.
-    {
-      const J = penaksir(M.H, M.X, N), punya = D.map(() => new Set()), fr = M.X.map(() => new Set()), G = new Map(), isiFrame = D.map(() => []);
-      for (const o of M.obs) { isiFrame[o.c].push(o.b); if (o.penuh) J.catat(o.c, o.k, o.b); punya[o.c].add(o.i); fr[o.k].add(o.c); }
-      for (const c of cams) D[c].forEach((d, i) => {
-        if (punya[c].has(i)) return; const p = letak(c, d, (q) => J.taksir(c, -1, q, box)); if (!p) return;
-        const j = akar(dasar[c] + i); if (!G.has(j)) G.set(j, []); G.get(j).push({ c, i, x: p[0], y: p[1], s: d.s, b: d.b });
-      });
-      for (const L of [...G.values()].sort((p, q) => q.length - p.length)) {
-        // yang hanya sempat terlihat dua kali harus sangat yakin
-        if (L.length < 2 || !L.some((o) => o.s >= CFG.yakin) || (L.length < 3 && (L[0].s + L[1].s < 1.2 || L[0].s < 0.5 || L[1].s < 0.5))) continue; const x = median(L.map((o) => o.x)), y = median(L.map((o) => o.y));
-        // pipa yang letaknya hampir berimpit harus pernah terlihat bersamaan; kalau tidak, ini pipa yang sama di frame yang letaknya agak meleset
-        if (M.X.some((q, k) => { if (Math.hypot(q[0] - x, q[1] - y) >= 1.5) return false; let n = 0; for (const o of L) if (fr[k].has(o.c)) n++; return n < Math.max(2, 0.4 * L.length); })) continue;
-        // di antara dua pipa yang sudah menempel tidak ada tempat untuk pipa ketiga; di sela yang sedikit lebih lebar hanya
-        // dipercaya bila terlihatnya tidak jauh lebih jarang dari kedua pipa itu
-        const T = M.X.map((q, k) => [q[0] - x, q[1] - y, Math.hypot(q[0] - x, q[1] - y), fr[k].size]).filter((q) => q[2] < 1.8);
-        if (T.some((p, i) => T.some((q, j) => j > i && p[0] * q[0] + p[1] * q[1] < -0.7 * p[2] * q[2] && (p[2] + q[2] < 2.35 || (p[2] + q[2] < 3.1 && L.length < 0.5 * Math.min(p[3], q[3])))))) continue;
-        // kotaknya juga harus jelas terpisah dari kotak pipa lain; yang bertumpuk biasanya satu pipa miring yang terdeteksi dua kali
-        if (L.filter((o) => !isiFrame[o.c].some((b) => iou(b, o.b, 0) > 0.25)).length < Math.max(2, 0.5 * L.length)) continue;
-        const k = M.X.length; for (const o of L) isiFrame[o.c].push(o.b); M.X.push([x, y]); fr.push(new Set(L.map((o) => o.c))); for (const o of L) M.obs.push(amati(o.c, k, o.i));
-      }
-      log('dengan susulan', M.X.length);
-      // Satu pipa bisa tercatat dua kali bila kamera kembali dan letaknya agak meleset. Cirinya: berdekatan, dan di frame
-      // yang memuat salah satunya, yang lain seharusnya ikut terlihat tapi tidak pernah ada
-      const harusnya = (p, q) => { let n = 0; for (const c of fr[p]) { const f = frames[c], m = Math.max(f.w, f.h); if (J.taksir(c, q, M.X[q], box) && tampak(box, 0, f.w / m, f.h / m) > 0.7) n++; } return n >= 3 && n >= 0.5 * fr[p].size; };
-      const kembar = []; for (let p = 0; p < M.X.length; p++) for (let q = p + 1; q < M.X.length; q++) { const d = Math.hypot(M.X[p][0] - M.X[q][0], M.X[p][1] - M.X[q][1]); if (d < 1.5) kembar.push([d, p, q]); }
-      const buang = new Set();
-      for (const [, p, q] of kembar.sort((a, b) => a[0] - b[0])) {
-        if (buang.has(p) || buang.has(q) || [...fr[p]].some((c) => fr[q].has(c)) || !harusnya(p, q) || !harusnya(q, p)) continue;
-        const [a, b] = fr[p].size >= fr[q].size ? [p, q] : [q, p]; for (const o of M.obs) if (o.k === b) o.k = a; for (const c of fr[b]) fr[a].add(c); buang.add(b);
-      }
-      hapus(buang); log('tanpa kembar', M.X.length);
-    }
+    dalami();
 
     // 4. pilih blok: kelompok pipa yang saling menempel. Yang direkam adalah yang paling banyak dan paling besar di
     // gambar; tumpukan di belakangnya boleh jadi lebih banyak, tapi kecil
     const besar = new Float64Array(M.X.length); for (const o of M.obs) besar[o.k] = Math.max(besar[o.k], o.b[3] - o.b[1]);
-    const sel = M.X.map(() => []); for (const o of M.obs) if (o.penuh && bbox(M.H[o.c], M.X[o.k][0], M.X[o.k][1], box, 0) > 0) sel[o.k].push(Math.log((o.b[2] - o.b[0]) * (o.b[3] - o.b[1]) / (box[2] - box[0]) / (box[3] - box[1])) / 2);
-    const grup = kelompok(M.X, besar, sel.map(median)); let pilih = 0;
-    if (opt.titik) { const t = opt.titik, f = frames[t.f], h = M.H[t.f]; if (h) { const s = Math.max(f.w, f.h) / 2, p = ap(inv(h), (t.x - f.w / 2) / s, (t.y - f.h / 2) / s); let m = 1.3; M.X.forEach((q, k) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; pilih = grup.findIndex((a) => a.indexOf(k) >= 0); } }); } }
+    const sel = M.X.map(() => []), NH = M.H.map((h) => h ? tegak(h, M.f) : null); for (const o of M.obs) if (o.penuh && bbox(angkat(M.H[o.c], NH[o.c], M.X[o.k][2]), M.X[o.k][0], M.X[o.k][1], box, 0) > 0) sel[o.k].push(Math.log((o.b[2] - o.b[0]) * (o.b[3] - o.b[1]) / (box[2] - box[0]) / (box[3] - box[1])) / 2);
+    // pipa yang menonjol kedalamannya kasar, jadi jaraknya dari pipa lain juga diukur dari letaknya di peta datar
+    const datar = letakDatar();
+    const grup = kelompok(M.X, besar, sel.map(median), datar); let pilih = 0;
+    if (opt.titik) { const t = opt.titik, f = frames[t.f], h = M.H[t.f]; if (h) { const s = Math.max(f.w, f.h) / 2, p = ap(inv(h), (t.x - f.w / 2) / s, (t.y - f.h / 2) / s); let m = 1.3; datar.forEach((q, k) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < m) { m = d; pilih = grup.findIndex((a) => a.indexOf(k) >= 0); } }); } }
     const buang = new Set(); grup.forEach((a, i) => { if (i !== pilih) a.forEach((k) => buang.add(k)); }); log('blok', grup.map((a) => a.length).join(' '), 'dipilih', pilih);
     const asing = frames.map(() => []); for (const o of M.obs) if (buang.has(o.k)) asing[o.c].push(D[o.c][o.i].j);       // kotak milik blok lain
-    M.lain = [...buang].map((k) => M.X[k].slice()); hapus(buang);        // letak pipa blok lain, supaya tidak masuk lagi saat peta diperiksa
+    M.lain = [...buang].map((k) => datar[k]); M.X.forEach((p, k) => { p.datar = datar[k]; }); hapus(buang);        // letak pipa blok lain, supaya tidak masuk lagi saat peta diperiksa
+    // peta yang ditampilkan datar; letak berkedalaman (d) dipakai untuk menaksir kotak di video
+    M.X = M.X.map((p) => { const q = [p.datar[0], p.datar[1]]; q.d = [p[0], p[1], p[2] || 0]; return q; });
     ratakan(M);
     prog(1);
     return { M, cams: cams.slice().sort((a, b) => a - b), D, asing, sambung: grup.batas, lain: buang.size };
@@ -619,22 +747,23 @@
     const A = []; M.X.forEach((p, i) => M.X.forEach((q, j) => { const dx = q[0] - p[0], dy = q[1] - p[1]; if (i !== j && dx > 0 && Math.hypot(dx, dy) < 2.5 && Math.abs(dy) < 0.45 * dx) A.push(Math.atan2(dy, dx)); }));
     if (A.length < 4) return;
     const a = median(A), c = Math.cos(a), s = Math.sin(a), Q = Float64Array.from([c, -s, 0, s, c, 0, 0, 0, 1]);      // bidang baru -> bidang lama
-    M.X.concat(M.lain || []).forEach((p) => { const x = c * p[0] + s * p[1], y = -s * p[0] + c * p[1]; p[0] = x; p[1] = y; });
+    M.X.concat(M.X.map((p) => p.d || []), M.lain || [], M.palsu || []).forEach((p) => { const x = c * p[0] + s * p[1], y = -s * p[0] + c * p[1]; p[0] = x; p[1] = y; });
     M.H.forEach((h, i) => { if (h) M.H[i] = mul(h, Q); });
   }
 
   /* Kelompok pipa yang bersebelahan, terpenting dulu (jumlah bobot pipanya). Di tumpukan yang disusun renggang batasnya melonggar mengikuti
      kerapatan kelompok terpenting itu sendiri (jarak tiap pipa ke tetangga terdekat ketiganya); tumpukan yang rapat
      tetap memakai batas yang ketat, supaya tidak tersambung ke blok di sebelahnya. */
-  function kelompok(X, bobot, kecil) {
+  function kelompok(X, bobot, kecil, Y) {
     // pipa blok di belakang tampak lebih kecil dari yang seharusnya di tempat itu: makin renggang jaraknya, ukurannya harus makin mirip
     const serupa = (i, j, d) => !kecil || d < 2.3 || !(Math.abs(kecil[i] - kecil[j]) > 0.25 - 0.13 * (d - 2.3) / (lim - 2.3));
-    const berat = (a) => a.reduce((s, k) => s + (bobot ? bobot[k] : 1), 0), jarak = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), t3 = X.map((p) => X.map((q) => jarak(p, q)).sort((a, b) => a - b)[3] || 0); let lim = CFG.sambung;
+    const nempel = (i, j, d) => d < lim ? serupa(i, j, d) : d < 1.25 * lim && kecil && Math.abs(kecil[i] - kecil[j]) < 0.1;      // sedikit lebih jauh masih satu blok bila ukurannya sama persis
+    const berat = (a) => a.reduce((s, k) => s + (bobot ? bobot[k] : 1), 0), jarak = (i, j) => { const d = Math.hypot(X[i][0] - X[j][0], X[i][1] - X[j][1]); const e = Y ? Math.hypot(Y[i][0] - Y[j][0], Y[i][1] - Y[j][1]) : 9; return e < 2.4 ? Math.min(d, e) : d; }, t3 = X.map((_, i) => X.map((_, j) => jarak(i, j)).sort((a, b) => a - b)[3] || 0); let lim = CFG.sambung;
     for (let it = 0; ; it++) {
       const seen = new Uint8Array(X.length), out = [];
-      for (let i = 0; i < X.length; i++) { if (seen[i]) continue; const a = [i]; seen[i] = 1; for (let q = 0; q < a.length; q++) for (let j = 0; j < X.length; j++) if (!seen[j]) { const d = jarak(X[j], X[a[q]]); if (d < lim && serupa(j, a[q], d)) { seen[j] = 1; a.push(j); } } out.push(a); }
+      for (let i = 0; i < X.length; i++) { if (seen[i]) continue; const a = [i]; seen[i] = 1; for (let q = 0; q < a.length; q++) for (let j = 0; j < X.length; j++) if (!seen[j]) { const d = jarak(j, a[q]); if (nempel(j, a[q], d)) { seen[j] = 1; a.push(j); } } out.push(a); }
       out.sort((a, b) => berat(b) - berat(a)); const l = Math.min(7, 1.55 * median((out[0] || []).map((k) => t3[k])));
-      if (it > 5 || !(l > Math.max(lim, 1.3 * CFG.sambung))) { const o = kecil ? putusJembatan(X, out, (i, j) => { const d = jarak(X[i], X[j]); return d < lim && serupa(i, j, d); }, kecil).sort((a, b) => berat(b) - berat(a)) : out; o.batas = lim; return o; } lim = l;
+      if (it > 5 || !(l > Math.max(lim, 1.3 * CFG.sambung))) { const o = kecil ? putusJembatan(X, out, (i, j) => { const d = jarak(i, j); return nempel(i, j, d); }, kecil).sort((a, b) => berat(b) - berat(a)) : out; o.batas = lim; return o; } lim = l;
     }
   }
 
@@ -711,22 +840,25 @@
      tersusun dari potongan banyak frame, jadi tiap calon harus terbukti juga di frame aslinya: ada kotak model tak
      bertuan di letaknya, walaupun samar atau terpotong tepi gambar. */
   function isi(R, L, frames, kotak) {
-    const { M, cams, D } = R, X = M.X, n0 = X.length, box = new Float64Array(4), J = penaksir(M.H, X, frames.length), bebas = frames.map(() => null);
+    const { M, cams, D } = R, X = M.X, n0 = X.length, box = new Float64Array(4), J = penaksir(M.H, X, frames.length, M.f), bebas = frames.map(() => null);
     for (const o of M.obs) if (o.penuh) J.catat(o.c, o.k, o.b);
     for (const c of cams) {
       const f = frames[c], s = Math.max(f.w, f.h) / 2, pakai = new Set(R.asing[c]); for (const o of M.obs) if (o.c === c) pakai.add(D[c][o.i].j);
       bebas[c] = { ax: f.w / 2 / s, ay: f.h / 2 / s, B: f.det.filter((d, j) => !pakai.has(j) && d[4] >= CFG.lemah).map((d) => [d[0] / s - f.w / 2 / s, d[1] / s - f.h / 2 / s, d[2] / s - f.w / 2 / s, d[3] / s - f.h / 2 / s]) };
     }
+    // di gambar peta, pipa yang menonjol tampak bergeser dari letak sebenarnya: catat di mana saja ia bisa tampak
+    const jejak = X.map(() => []); for (const o of M.obs) if (o.penuh) { const p = ap(inv(M.H[o.c]), (o.b[0] + o.b[2]) / 2, (o.b[1] + o.b[3]) / 2); if (isFinite(p[0])) jejak[o.k].push(p); }
+    const sudahAda = (c) => jejak.some((L) => { let n = 0; for (const p of L) if (Math.hypot(p[0] - c.x, p[1] - c.y) < 0.9) n++; return n > 0.15 * L.length; }) || (M.palsu || []).some((p) => Math.hypot(p[0] - c.x, p[1] - c.y) < 0.9);
     const terbukti = (c) => {
       let ada = 0, lihat = 0;
       for (const k of cams) {
-        const { ax, ay, B } = bebas[k]; if (!J.taksir(k, -1, [c.x, c.y], box) || tampak(box, 0, ax, ay) < 0.5) continue; lihat++;
+        const { ax, ay, B } = bebas[k]; if (!J.taksir(k, -1, [c.x, c.y, 0], box) || tampak(box, 0, ax, ay) < 0.5) continue; lihat++;
         const q = [Math.max(-ax, box[0]), Math.max(-ay, box[1]), Math.min(ax, box[2]), Math.min(ay, box[3])]; if (B.some((b) => iou(b, q, 0) > 0.4)) ada++;
       }
       return ada >= Math.min(3, Math.max(1, lihat)) && ada >= 0.2 * lihat;
     };
     const C = kotak.filter((b) => b[4] >= CFG.yakin).sort((p, q) => q[4] - p[4])
-      .map((b) => ({ x: L.x0 + (b[0] + b[2]) / 2 / L.sc, y: L.y0 + (b[1] + b[3]) / 2 / L.sc, r: Math.max(b[2] - b[0], b[3] - b[1]) / 2 / L.sc, s: b[4] })).filter((c) => c.r > 0.62 && c.r < 1.5 && !(M.lain || []).some((p) => Math.hypot(p[0] - c.x, p[1] - c.y) < 1.2));
+      .map((b) => ({ x: L.x0 + (b[0] + b[2]) / 2 / L.sc, y: L.y0 + (b[1] + b[3]) / 2 / L.sc, r: Math.max(b[2] - b[0], b[3] - b[1]) / 2 / L.sc, s: b[4] })).filter((c) => c.r > 0.62 && c.r < 1.5 && !(M.lain || []).some((p) => Math.hypot(p[0] - c.x, p[1] - c.y) < 1.2) && !sudahAda(c));
     // hanya yang bersebelahan dengan pipa yang sudah ada; diulang karena pipa baru bisa menjadi tetangga pipa berikutnya
     const batas = R.sambung > CFG.sambung ? 0.95 * R.sambung : 2.6;
     for (;;) {
@@ -747,20 +879,35 @@
     o[p] = (b[0] + b[2] - g[0] - g[2]) / 2 / w; o[p + 1] = (b[1] + b[3] - g[1] - g[3]) / 2 / h; o[p + 2] = Math.log((b[2] - b[0]) / w); o[p + 3] = Math.log((b[3] - b[1]) / h);
   };
   /* Penaksir kotak. H: letak kamera (9 angka per frame), X: letak pipa di peta, nf: jumlah frame. */
-  function penaksir(H, X, nf) {
-    const np = X.length, S = new Float32Array(4 * nf * np).fill(NaN), g = new Float64Array(4), dekat = X.map(() => null);
+  function penaksir(H, X, nf, f) {
+    X = X.map((p) => p.d || p);
+    const np = X.length, S = new Float32Array(4 * nf * np).fill(NaN), g = new Float64Array(4), dekat = X.map(() => null), hz = new Float64Array(9), b = new Float64Array(4), N = H.map((h) => h && f ? tegak(h, f) : null);
+    const kotak = (c, x, y, z, o) => bbox(z && N[c] ? angkat(H[c], N[c], z, hz) : H[c], x, y, o, 0);
     const tetangga = (p) => X.map((q, k) => [Math.hypot(q[0] - p[0], q[1] - p[1]), k]).sort((a, b) => a[0] - b[0]).slice(0, 40);
     return {
       S,
-      catat(c, k, b) { if (bbox(H[c], X[k][0], X[k][1], g, 0) > 0) selisih(b, g, S, 4 * (c * np + k)); },
+      catat(c, k, b) { if (kotak(c, X[k][0], X[k][1], X[k][2], g) > 0) selisih(b, g, S, 4 * (c * np + k)); },
+      kotak,
+      /* Bagian kotak g (pipa k di frame c) yang tertutup pipa lain: ujung dan badan pipa yang lebih dekat ke kamera,
+         ditelusuri dari ujungnya sampai sedalam ujung pipa k. 0: terbuka, 1 atau lebih: tertutup penuh */
+      tutup(c, k, g) {
+        const h = H[c], n = N[c], xk = X[k], jauh = (p, z) => h[6] * p[0] + h[7] * p[1] + h[8] + z * n[2], zk = xk[2] || 0, dk = jauh(xk, zk), luas = (g[2] - g[0]) * (g[3] - g[1]); let s = 0;
+        for (const [d, j] of dekat[k] || (dekat[k] = tetangga(xk))) {
+          const p = X[j], z = p[2] || 0; if (j === k || d > 2.2 + 1.7 * Math.abs(z - zk) || jauh(p, z) >= dk - 1e-9) continue; let m = 0;
+          for (let u = 0; u <= 1; u += 0.5) { if (!(kotak(c, p[0], p[1], z + u * (zk - z), b) > 0)) continue; const w = Math.min(g[2], b[2]) - Math.max(g[0], b[0]), t = Math.min(g[3], b[3]) - Math.max(g[1], b[1]); if (w > 0 && t > 0) m = Math.max(m, w * t / luas); }
+          s += m;
+        }
+        return s;
+      },
       /* kotak pipa k (atau titik p di peta, k = -1) di frame c: kotak peta digeser seperti pipa di sekitarnya di frame
          itu, dan seperti pipa itu sendiri di frame lain yang dekat. Hasil: false bila tidak ada pegangan. */
-      taksir(c, k, p, o) {
-        if (!H[c] || bbox(H[c], p[0], p[1], o, 0) <= 0) return false;
-        const L = k >= 0 ? dekat[k] || (dekat[k] = tetangga(p)) : tetangga(p); let s = 0, n = 0, a = 0, b = 0, u = 0, v = 0;
+      taksir(c, k, p, o, tanpaDiri, dk) {
+        if (!H[c]) return false; if (k >= 0) p = X[k]; const L = dk || (k >= 0 ? dekat[k] || (dekat[k] = tetangga(p)) : tetangga(p));
+        const z = p[2] != null ? p[2] : f && L.length ? L.slice(0, 4).reduce((a, q) => a + (X[q[1]][2] || 0), 0) / Math.min(4, L.length) : 0;
+        if (kotak(c, p[0], p[1], z, o) <= 0) return false; let s = 0, n = 0, a = 0, b = 0, u = 0, v = 0;
         const tambah = (j, w) => { s += w; a += w * S[j]; b += w * S[j + 1]; u += w * S[j + 2]; v += w * S[j + 3]; };
         for (const [d, q] of L) { if (n >= 5 || d > 9) break; const j = 4 * (c * np + q); if (q === k || isNaN(S[j])) continue; n++; tambah(j, 1 / (0.5 + d * d)); }
-        if (k >= 0) for (const r of [-1, 1]) for (let e = 1; e <= 6; e++) { const q = c + r * e; if (q < 0 || q >= nf) break; const j = 4 * (q * np + k); if (!isNaN(S[j])) { tambah(j, 2 / e); break; } }
+        if (k >= 0 && !tanpaDiri) for (const r of [-1, 1]) for (let e = 1; e <= 6; e++) { const q = c + r * e; if (q < 0 || q >= nf) break; const j = 4 * (q * np + k); if (!isNaN(S[j])) { tambah(j, 2 / e); break; } }
         if (!s) return false;
         const w = o[2] - o[0], h = o[3] - o[1], x = (o[0] + o[2]) / 2 + a / s * w, y = (o[1] + o[3]) / 2 + b / s * h, W = w * Math.exp(u / s) / 2, Q = h * Math.exp(v / s) / 2;
         o[0] = x - W; o[1] = y - Q; o[2] = x + W; o[3] = y + Q; return W < 2 && Q < 2;
@@ -774,7 +921,7 @@
   /* Hasil: { H, X, K, T }. K: kotak pipa k di frame c pada 4 * (c * np + k), kosong (NaN) bila di situ pipanya tidak
      terlihat. T: gerak gambar dari tiap frame ke frame tersambung berikutnya (homografi). */
   function gerak(R, frames) {
-    const { M, cams } = R, nf = frames.length, np = M.X.length, K = new Float32Array(4 * nf * np).fill(NaN), T = new Float64Array(9 * nf).fill(NaN), Hh = new Float64Array(9 * nf).fill(NaN), J = penaksir(M.H, M.X, nf), g = new Float64Array(4);
+    const { M, cams } = R, nf = frames.length, np = M.X.length, K = new Float32Array(4 * nf * np).fill(NaN), T = new Float64Array(9 * nf).fill(NaN), Hh = new Float64Array(9 * nf).fill(NaN), J = penaksir(M.H, M.X, nf, M.f), g = new Float64Array(4);
     const at = (c, k) => 4 * (c * np + k), asing = R.asing || [], pakai = frames.map((_, c) => new Set(asing[c] || []));
     const ukuran = (c) => { const f = frames[c], s = Math.max(f.w, f.h) / 2; return [f.w / 2 / s, f.h / 2 / s, s]; };
     const pasang = (c, k, b) => { K.set(b, at(c, k)); J.catat(c, k, b); };
@@ -809,16 +956,16 @@
       Hh.set(M.H[c], 9 * c); if (i + 1 >= S.length) return; const n = S[i + 1], e = M.tie.find((t) => t.a === c && t.b === n), m = e ? e.H : mul(M.H[n], inv(M.H[c]));
       for (let j = 0; j < 9; j++) T[9 * c + j] = m[j] / m[8];
     });
-    // terlewat sebentar: ditaksir. Terlihat hanya sekejap: dibuang, supaya tidak berkedip
-    const JEDA = 0.7;
+    // pipa yang sudah dikenal tetapi terlewat oleh model di sebagian frame: kotaknya ditaksir, asal tidak tertutup pipa lain
+    const nyata = K.slice(), isi = (c, k) => { for (let q = 0; q < np; q++) if (q !== k && !isNaN(nyata[at(c, q)]) && iou(g, nyata, at(c, q)) > 0.5) return true; return false; };      // tempatnya sudah diisi pipa lain yang terdeteksi
     for (let k = 0; k < np; k++) {
-      const L = S.filter((c) => !isNaN(K[at(c, k)])); if (!L.length) continue;
-      for (let i = 0; i + 1 < L.length; i++) {
-        const a = L[i], b = L[i + 1]; if (b - a < 2 || frames[b].t - frames[a].t > JEDA) continue;
-        for (const c of S) if (c > a && c < b && J.taksir(c, k, M.X[k], g)) K.set(g, at(c, k));
-      }
-      const ada = S.map((c) => !isNaN(K[at(c, k)])), jum = ada.filter(Boolean).length;
-      if (jum > 1) ada.forEach((v, i) => { if (v && !ada[i - 1] && !ada[i + 1]) K.fill(NaN, at(S[i], k), at(S[i], k) + 4); });
+      const ada = S.map((c) => !isNaN(K[at(c, k)]));
+      S.forEach((c, i) => {
+        if (ada[i]) return; let a = i, b = i; while (a >= 0 && !ada[a]) a--; while (b < S.length && !ada[b]) b++;
+        const da = a < 0 ? 99 : frames[c].t - frames[S[a]].t, db = b < S.length ? frames[S[b]].t - frames[c].t : 99; if (Math.min(da, db) > 1 && da + db > 2) return;
+        if (!J.taksir(c, k, M.X[k], g)) return; const [ax, ay] = ukuran(c);
+        if (tampak(g, 0, ax, ay) > 0.4 && !isi(c, k) && J.tutup(c, k, g) < 0.6) K.set(g, at(c, k));
+      });
     }
     // haluskan getaran kecil: tiap kotak dirata-rata dengan kotaknya di frame sebelum dan sesudahnya
     const K2 = K.slice(), A = new Float64Array(4), Z = new Float64Array(4);

@@ -93,9 +93,10 @@ Untuk tumpukan yang tidak muat dalam satu foto, misalnya di tengah gang.
 1. `video.js` mengambil 4 sampai 6 frame per detik dan menjalankan model di tiap frame. Belasan frame dijajar dalam satu masukan model. Di HP yang lambat melompat ke tiap frame, videonya diputar cepat sambil diambil gambarnya.
 2. `peta.js` mencari titik ciri di tutup pipa (tulisan, goresan, corak) lalu mencocokkannya antarframe. Dari situ tiap pipa dilacak sebagai satu identitas, termasuk saat kamera kembali dan pipanya terlihat dari arah lain. Di bagian yang gelap atau silau, kotak pipanya ikut dipakai untuk menyambung frame.
 3. Semua pipa disusun sebagai lingkaran berukuran sama di satu bidang. Pipa yang terpotong tepi gambar ikut dipakai lewat sisi yang masih terlihat, dan letak kamera diikat ke satu panjang fokus, supaya video yang direkam sangat dekat tetap tersambung. Tiap pipa hanya punya satu tempat, jadi tidak terhitung dua kali. Pipa yang ukurannya lain atau tidak menempel ke blok utama dibuang; di tumpukan yang disusun renggang, batas jaraknya menyesuaikan.
-4. Kotak yang berulang kali terlihat tapi belum punya pipa (ujungnya maju atau masuk) ditambahkan. Setelah itu model memeriksa gambar petanya sekali lagi; pipa yang ditemukan di sana hanya dihitung bila terbukti juga di frame aslinya.
+4. Ujung pipa di lapangan maju-mundur, jadi letaknya di peta datar bergeser saat kamera berpindah sudut. Karena itu tiap pipa diberi kedalaman, lalu semua kotak dicocokkan ulang: catatan dobel disatukan, dan kotak yang belum punya pipa (misalnya siluet yang menonjol di tepi) ditambahkan. Dua pipa tidak mungkin saling menembus, jadi jarak antar pusatnya ikut dipakai sebagai pegangan.
+5. Pipa yang buktinya lemah dibuang: samar terus, atau sering tidak terdeteksi padahal seharusnya terlihat. Biasanya itu celah kosong, langit, atau badan pipa. Setelah itu model memeriksa gambar petanya sekali lagi; pipa yang ditemukan di sana hanya dihitung bila terbukti juga di frame aslinya.
 
-Kotak di video diambil langsung dari hasil model di tiap frame, bukan dihitung dari peta, karena ujung pipa di lapangan maju-mundur. Peta hanya dipakai untuk mengetahui kotak mana milik pipa mana, dan menaksir pipa yang terlewat sebentar. Di antara dua frame yang dihitung, `putar.js` mencocokkan gambar video yang sedang tampil dengan frame sebelum dan sesudahnya, lalu membawa kotaknya mengikuti gerak itu, supaya tidak bergeser ketika tangan goyang. Penyimpanan memakai pengode video bawaan browser (WebCodecs); browser yang belum punya memakai MediaRecorder.
+Kotak di video diambil langsung dari hasil model di tiap frame, bukan dihitung dari peta. Peta hanya dipakai untuk mengetahui kotak mana milik pipa mana, dan menaksir kotak pipa yang terlewat oleh model di sebagian frame, asal tidak tertutup pipa lain. Di antara dua frame yang dihitung, `putar.js` mencocokkan gambar video yang sedang tampil dengan frame sebelum dan sesudahnya, lalu membawa kotaknya mengikuti gerak itu, supaya tidak bergeser ketika tangan goyang. Penyimpanan memakai pengode video bawaan browser (WebCodecs); browser yang belum punya memakai MediaRecorder.
 
 Supaya cepat, pembacaan video, model, dan pencocokan frame berjalan bersamaan di inti prosesor yang berbeda. Hitungan terberat di `peta.js` ditulis dalam C dan dikompilasi ke WebAssembly. Kalau `alat/peta.c` diubah, jalankan `sh alat/buat.sh` (perlu clang dan wasm-ld) untuk memasangnya ke `peta.js`. Lama tiap tahap bisa dilihat di konsol browser: `__hitungPipa.st.vid.R.waktu`.
 
@@ -107,18 +108,20 @@ Banyak inti prosesor baru bisa dipakai setelah halaman dibuka lewat `sw.js`. Kar
 
 ### Hasil uji
 
-Letak kotak diuji di 13 video: kotak digambar hanya dari frame genap, lalu dibandingkan dengan kotak model di frame ganjil. Kotak yang meleset jauh kurang dari 1% di semua video.
+Kotak di video dibandingkan dengan 86 frame berlabel tangan dari 16 video (5.433 pipa yang terlihat utuh): 170 pipa tidak berkotak dan 41 kotak tidak menutup ujung pipa. Versi sebelum pipa diberi kedalaman: 217 dan 98. Dengan model ringan: 176 dan 43. Kebanyakan video itu ikut dilatih ke model, jadi di tumpukan baru hasilnya bisa lebih rendah.
+
+Letak kotak diuji di 12 video: kotak digambar hanya dari frame genap, lalu dibandingkan dengan kotak model di frame ganjil. Kotak yang meleset jauh paling banyak 1,4%, kecuali di video pipa karat yang sebagian silau (4,9%).
 
 | Video | Jumlah sebenarnya | Hasil |
 |---|---|---|
 | Pelindung oranye, 15,6 detik | 86 | 86 |
-| Pelindung oranye, 8,3 detik | 139 (dihitung mata dari gambar petanya) | 138 |
+| Pelindung oranye, 8,3 detik | 139 (dihitung mata dari gambar petanya) | 139 |
 | Pipa hitam besar tanpa pelindung, 6,9 detik | 36 | 36 |
-| Pipa besar yang direkam sangat dekat, 9,3 detik | belum dihitung di lapangan; baris paling bawah di tengah tidak terekam utuh | 112 |
+| Pipa besar yang direkam sangat dekat, 9,3 detik | belum dihitung di lapangan; baris paling bawah di tengah tidak terekam utuh | 107 sampai 108 |
 | Dua video pelindung oranye itu (dengan versi sebelumnya) dicerminkan, dibalik, digelapkan, dikaburkan, atau diambil di saat lain | 86 dan 139 | 85 sampai 86, dan 137 sampai 139 |
 | 7 video tiruan dari foto berlabel, 112 sampai 565 pipa (dengan versi sebelumnya) | sesuai label | tidak ada pipa yang tercatat dua kali; di 6 video selisihnya paling banyak 3, satu video terlalu pendek untuk menampilkan seluruh tumpukan. Ini menguji penyambungan frame saja, karena fotonya ikut dilatih ke model |
 
-Batasannya: video aslinya baru dua, keduanya pelindung oranye, dan aturan di `peta.js` disetel memakai dua video itu. Tumpukan baru bisa meleset lebih banyak. Pipa di baris paling atas dan paling pinggir paling rawan terlewat, jadi cocokkan dulu dengan tumpukannya.
+Batasannya: aturan di `peta.js` disetel memakai video-video di atas, dan jumlah sebenarnya baru diketahui untuk tiga di antaranya. Tumpukan baru bisa meleset lebih banyak. Pipa di baris paling atas dan paling pinggir paling rawan terlewat, jadi cocokkan dulu dengan tumpukannya.
 
 ## Model machine learning
 

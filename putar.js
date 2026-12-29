@@ -136,7 +136,7 @@
     for (const q of L) {
       let cad = 0; q.lahir = S[S.length - 1];
       for (const [c, v, w, h] of q.lihat) { if (v > LIHAT && h >= dekat && w >= lebar) { q.lahir = c; break; } const n = v * Math.min(h, 0.3); if (n > cad) { cad = n; q.lahir = c; } }
-      q.t = F[q.lahir].t; q.lihat = null;
+      q.t = q.lahir === S[0] && F[S[0]].t < 0.5 ? 0 : F[q.lahir].t; q.lihat = null;      // yang sudah terlihat di potongan pertama bernomor sejak video mulai
       // masuk gambar di antara dua potongan: bernomor sejak saat ia terlihat, tidak menunggu potongan berikutnya
       const i = S.indexOf(q.lahir), p = S[i - 1], sela = i > 0 ? q.t - F[p].t : 9, j = 4 * q.lahir;
       if (sela < 1 && P.tampak(q.K, j, ...ukuran(q.lahir)) > LIHAT && (isNaN(q.K[4 * p]) ? diLuar(q, p, q.lahir) : P.tampak(q.K, 4 * p, ...ukuran(p)) <= LIHAT)) {
