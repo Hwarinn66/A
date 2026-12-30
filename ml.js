@@ -25,7 +25,7 @@
     ortDir: 'vendor/ort/',      // ONNX Runtime Web (salinan lokal, supaya jalan tanpa sinyal)
     maxCand: 40000,             // batas kandidat sebelum NMS, hanya pengaman. Satu pipa bisa punya belasan kandidat,
                                 // jadi batas yang rendah membuang pipa di tumpukan yang banyak
-    kecil: [22, 9],             // potongan otomatis: sisi pipa (px di masukan model) di bawah ini -> 2 x 2, 3 x 3
+    kecil: [30, 16],            // potongan otomatis: sisi pipa terkecil (px di masukan model) di bawah ini -> 2 x 2, 3 x 3
     overlap: 0.25               // tumpang-tindih antar potongan foto
   };
 
@@ -415,10 +415,10 @@
   async function detect(src, opt) {
     opt = opt || {};
     if (opt.tiles !== 0) return potong(src, opt);
-    // otomatis: lihat foto utuh dulu. Kalau pipanya kecil, ulangi per potongan supaya pipanya terlihat lebih besar
+    // otomatis: lihat foto utuh dulu. Kalau ada pipa yang kecil, ulangi per potongan supaya pipanya terlihat lebih besar
     const t0 = performance.now(), a = await potong(src, Object.assign({}, opt, { tiles: 1 }));
     const L = opt.roi ? Math.max(opt.roi.w, opt.roi.h) : Math.max(src.naturalWidth || src.width, src.naturalHeight || src.height);
-    const s = a.boxes.map((b) => Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1)) * info.size.w / L).sort((p, q) => p - q), kecil = s.length ? s[s.length >> 2] : 0;
+    const s = a.boxes.map((b) => Math.sqrt((b.x2 - b.x1) * (b.y2 - b.y1)) * info.size.w / L).sort((p, q) => p - q), kecil = s.length ? s[Math.floor(s.length * 0.1)] : 0;      // sepersepuluh terkecil: di foto miring, pipa yang jauh jauh lebih kecil
     const n = !s.length ? 2 : kecil < CFG.kecil[1] ? 3 : kecil < CFG.kecil[0] ? 2 : 1;
     if (n === 1) return a;
     const r = await potong(src, Object.assign({}, opt, { tiles: n }));

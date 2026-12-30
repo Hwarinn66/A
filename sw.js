@@ -7,7 +7,7 @@
    Berkas itu tersimpan sendiri saat pertama kali menghitung, di simpanan
    terpisah yang tidak ikut terhapus ketika VERSI naik. Kalau berkasnya diganti di GitHub,
    salinan di HP ikut diperbarui saat ada sinyal. */
-const VERSI = 'hitung-pipa-v30';
+const VERSI = 'hitung-pipa-v31';
 const BESAR = 'hitung-pipa-besar';
 const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'video.js', 'peta.js', 'putar.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 

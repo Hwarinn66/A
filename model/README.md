@@ -8,8 +8,7 @@ buat ulang dengan `python alat/ringan.py folder_gambar` setiap kali `pipa.onnx` 
 
 - YOLO11n, satu kelas `pipa`, masukan 960 x 960, keluaran `[1, 5, 18900]` (NMS dikerjakan di `ml.js`).
 - Dilatih dari 51 foto dan 142 gambar video (30 Desember 2026), termasuk 14 foto tumpukan tidak rata yang banyak pipanya terlihat setengah.
-- Diuji pada 17 foto (3.901 pipa) yang tidak ikut dilatih, potongan otomatis: 68 pipa terlewat, 23 kotak lebih. Model sebelumnya: 141 terlewat, 11 kotak lebih.
-- Khusus pipa yang tertutup pipa lain sedikitnya 30%: 34 dari 164 terlewat. Model sebelumnya: 78 dari 164.
+- Diuji pada 17 foto (3.901 pipa) yang tidak ikut dilatih, potongan otomatis: 42 pipa terlewat, 25 kotak lebih.
 - `ml.js` membuang kotak yang bukan pipa (tanah, palang, celah antarpipa, tulisan), tetapi menerima pipa berukuran lain di tumpukan campuran. Aturannya di fungsi `saring`.
 - Model dibuat dengan Ultralytics, yang berlisensi AGPL-3.0.
 
@@ -76,7 +75,7 @@ Nama berkas model bisa diganti di bagian atas `ml.js` (`CFG.model`).
 Di **Pengaturan lanjutan**:
 
 - **Sensitivitas**: 50% sama dengan ambang keyakinan 0,40 (paling pas pada foto uji). Naikkan bila ada pipa yang terlewat, turunkan bila ada deteksi palsu.
-- **Potongan foto**: *Otomatis* melihat foto utuh dulu. Bila pipanya kecil di masukan model, foto dihitung ulang dalam 2 × 2 atau 3 × 3 potongan yang saling tumpang-tindih, sehingga pipa terlihat lebih besar oleh model. Hasilnya lebih teliti tapi beberapa kali lebih lama. *Utuh* paling cepat, dan *2 × 2* atau *3 × 3* memaksa jumlah potongan.
+- **Potongan foto**: *Otomatis* melihat foto utuh dulu. Bila ada pipa yang kecil di masukan model, foto dihitung ulang dalam 2 × 2 atau 3 × 3 potongan yang saling tumpang-tindih, sehingga pipa terlihat lebih besar oleh model. Hasilnya lebih teliti tapi beberapa kali lebih lama. *Utuh* paling cepat, dan *2 × 2* atau *3 × 3* memaksa jumlah potongan.
 - **Prosesor**: *Otomatis* memakai GPU HP bila browser mendukung WebGPU, dan CPU HP bila tidak. Pilih *CPU HP saja* bila hasil di GPU terasa aneh atau lambat.
 
 ## Melatih dengan potongan video
