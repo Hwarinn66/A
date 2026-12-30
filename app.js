@@ -529,7 +529,8 @@
       const L = utuh.map((q) => [Math.hypot(q.x - c.x, q.y - c.y) - q.r, q.u, q.d]).filter((q) => q[2] > 0.85 * c.d).sort((a, b) => a[0] - b[0]).slice(0, 3).map((q) => q[1]);
       c.u = !L.length ? st.inci.length - 1 : L.length === 3 && L[1] === L[2] ? L[1] : L[0];
     });
-    if (h.ragu > 0.08) showMsg('Beberapa pipa sulit dibedakan ukurannya di foto ini. Periksa warnanya, lalu betulkan dengan Ubah ukuran.');
+    if (h.terlihat > st.inci.length) showMsg('Di foto ini kelihatan sekitar ' + h.terlihat + ' ukuran pipa, tapi yang ditulis baru ' + st.inci.length + '. Tulis semua ukurannya supaya isi tiap ukuran benar-benar sama besar.');
+    else if (h.ragu > 0.08) showMsg('Beberapa pipa sulit dibedakan ukurannya di foto ini. Periksa warnanya, lalu betulkan dengan Ubah ukuran.');
   }
   let jedaInci = 0;
   function inciBerubah() {

@@ -49,11 +49,11 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 
 Kalau di satu foto ada beberapa ukuran pipa, tulis semua ukurannya di kolom **Ukuran pipa kalau campur (inci)** sebelum menghitung, misalnya `1, 2, 3, 4` atau `3/4, 1 1/2, 3`. Setelah selesai, di bawah foto muncul tombol **Semua** dan satu tombol untuk tiap ukuran beserta jumlahnya. Ketuk salah satunya untuk menampilkan lingkaran dan nomor ukuran itu saja; gambar yang diunduh mengikuti pilihan tersebut. Kolom yang kosong berarti pipanya tidak dibagi. Tulisan ukurannya boleh diganti setelah menghitung, pembagiannya langsung menyesuaikan tanpa menghitung ulang.
 
-Cara membaginya: foto tidak menunjukkan ukuran sebenarnya, jadi yang dipakai perbandingan antar pipa. Yang paling kecil dianggap ukuran terkecil, yang paling besar ukuran terbesar, dan di antaranya dicocokkan dengan perbandingan garis tengah luar pipa baja (pipa 4 inci sekitar 1,9 kali pipa 2 inci). Foto miring, yang membuat pipa jauh tampak lebih kecil, dikoreksi dari perubahan ukuran pipa yang bersebelahan.
+Cara membaginya: garis tengah tiap pipa diukur di foto, lalu dikelompokkan sebanyak ukuran yang ditulis supaya isi tiap kelompok sama besar. Kelompok paling kecil menjadi ukuran terkecil, yang paling besar menjadi ukuran terbesar. Di foto miring pipa yang jauh tampak lebih kecil, jadi pengaruh jaraknya dihilangkan dulu. Perbandingan garis tengah di daftar pipa baja (pipa 4 inci sekitar 1,9 kali pipa 2 inci) hanya dipakai sebagai penimbang.
 
 Pembagian yang salah dibetulkan dengan **Ubah ukuran**: pilih ukuran yang benar, lalu ketuk pipanya atau lingkari beberapa sekaligus. Yang perlu diperhatikan:
 
-- Tulis semua ukuran yang ada di foto. Satu ukuran yang tidak ditulis membuat pipanya masuk ke ukuran lain.
+- Tulis semua ukuran yang ada di foto. Ukuran yang tidak ditulis akan bercampur dengan ukuran terdekatnya. Kalau di foto kelihatan lebih banyak ukuran daripada yang ditulis, muncul pesan berisi perkiraan jumlah ukurannya.
 - Ukuran yang berdekatan (misalnya 2 dan 2½ inci) dan foto yang sangat miring paling sering tertukar. Kalau banyak pipa meragukan muncul pesan untuk memeriksa warnanya, tapi pesan itu tidak menangkap semua kesalahan.
 - Fitur ini hanya untuk foto, belum untuk video.
 

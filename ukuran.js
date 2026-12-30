@@ -1,7 +1,7 @@
 /* ukuran.js: membagi pipa yang sudah terhitung ke beberapa ukuran (inci) yang ditulis pengguna.
-   Foto tidak menunjukkan ukuran sebenarnya, tapi perbandingan antar pipanya bisa diukur: pipa 4 inci
-   selalu sekitar 1,9 kali garis tengah pipa 2 inci. Yang dicari adalah satu skala untuk seluruh foto
-   (boleh mengecil ke satu arah, untuk foto miring) yang paling cocok dengan semua ukuran tadi. */
+   Garis tengah tiap pipa diukur di foto, lalu dikelompokkan supaya isi tiap kelompok sama besar: yang paling
+   kecil menjadi ukuran terkecil, yang paling besar menjadi ukuran terbesar. Untuk foto miring, pengaruh jarak
+   dihilangkan dulu. Perbandingan ukuran di daftar pipa baja hanya penimbang kalau fotonya sendiri tidak jelas. */
 (function (root) {
   'use strict';
 
@@ -38,8 +38,6 @@
 
   /* ---------- membagi ---------- */
 
-  const AWAL = 260;                                // pipa yang dipakai saat mencari skala awal, supaya ribuan pipa tetap cepat
-
   /* Seberapa miring fotonya, dari pipa yang bersebelahan saja: d ~ 1 + b u + c v. Pipa sebelah biasanya
      berukuran sama; yang berbeda (campuran, atau batas dua blok) selisihnya besar dan diabaikan. */
   function kemiringan(Q) {
@@ -53,91 +51,162 @@
       }
       for (const { q } of dekat) pas.push([p, q, q.l - p.l]);
     }
-    let b = 0, c = 0, galat = 1;
+    let b = 0, c = 0;
     for (let it = 0; it < 24; it++) {
-      const lebar = Math.max(0.05, 0.2 * Math.pow(0.85, it)); let A = 1e-6, B = 0, C = 1e-6, p = 0, q = 0, ss = 0, sw = 0;
+      const lebar = Math.max(0.05, 0.2 * Math.pow(0.85, it)); let A = 1e-6, B = 0, C = 1e-6, p = 0, q = 0;
       for (const [i, j, dl] of pas) {
         const si = Math.max(0.1, 1 + b * i.u + c * i.v), sj = Math.max(0.1, 1 + b * j.u + c * j.v), e = dl - Math.log(sj / si), w = 1 / Math.pow(1 + (e / lebar) ** 2, 2);
         const gu = j.u / sj - i.u / si, gv = j.v / sj - i.v / si;
-        A += w * gu * gu; B += w * gu * gv; C += w * gv * gv; p += w * gu * e; q += w * gv * e; ss += w * e * e; sw += w;
+        A += w * gu * gu; B += w * gu * gv; C += w * gv * gv; p += w * gu * e; q += w * gv * e;
       }
       const D = A * C - B * B; if (!(D > 1e-14)) break;
       b += (C * p - B * q) / D; c += (A * q - B * p) / D;
       const m = Math.hypot(b, c); if (m > 0.85) { b *= 0.85 / m; c *= 0.85 / m; }
-      galat = Math.sqrt(ss / Math.max(1, sw) * Math.max(A, C) / D);
     }
-    return { b, c, galat: Math.max(0.05, galat * 1.5) };
+    return { b, c, pas };
+  }
+
+  /* Lalu dirapikan dengan pasangan pipa yang lebih berjauhan, yang jauh lebih peka terhadap kemiringan. Pasangan yang
+     ukurannya jelas berbeda hampir tidak berpengaruh. pas = pasangan bersebelahan, untuk mengukur ketelitian ukurannya. */
+  function rapikan(Q, { b, c, pas }) {
+    const n = Q.length, N = n > 500 ? Q.filter((q, i) => Math.floor(i * 500 / n) !== Math.floor((i - 1) * 500 / n)) : Q, sk = (q) => Math.max(0.1, 1 + b * q.u + c * q.v);
+    const e = pas.map(([i, j, dl]) => Math.abs(dl - Math.log(sk(j) / sk(i)))).sort((x, y) => x - y), lebar = Math.min(0.08, Math.max(0.035, 1.36 * (e[e.length >> 1] || 0)));
+    for (const r of [0.3, 0.6]) for (let it = 0; it < 6; it++) {
+      const G = N.map((q) => { const s = sk(q); return [q.u, q.v, q.u / s, q.v / s, q.l - Math.log(s)]; }); let A = 1e-6, B = 0, C = 1e-6, p = 0, q = 0;
+      for (let i = 0; i < G.length; i++) for (let j = i + 1; j < G.length; j++) {
+        const g = G[i], h = G[j], d = h[4] - g[4], x = h[0] - g[0], y = h[1] - g[1]; if (d > 0.3 || d < -0.3 || x * x + y * y > r * r) continue;
+        const w = 1 / (1 + (d / lebar) ** 2) ** 2, gu = h[2] - g[2], gv = h[3] - g[3];
+        A += w * gu * gu; B += w * gu * gv; C += w * gv * gv; p += w * gu * d; q += w * gv * d;
+      }
+      const D = A * C - B * B; if (!(D > 1e-14)) break;
+      b += (C * p - B * q) / D; c += (A * q - B * p) / D; const m = Math.hypot(b, c); if (m > 0.85) { b *= 0.85 / m; c *= 0.85 / m; }
+    }
+    return { b, c, galat: 0.05 };
+  }
+
+  /* Titik awal pengelompokan: z terurut dipotong menjadi K kelompok yang masing-masing paling seragam
+     (jumlah kuadrat selisih terhadap rata-rata kelompoknya paling kecil, dicari tuntas, bukan dikira-kira). */
+  function potong(z, K) {
+    const B = []; for (const v of z) { const q = B[B.length - 1]; if (q && v - q.a < 0.008) { q.n++; q.s += v; q.k += v * v; } else B.push({ a: v, n: 1, s: v, k: v * v }); }
+    const m = B.length; if (m <= K) return null;
+    const N = [0], S = [0], Q = [0]; B.forEach((q, i) => { N.push(N[i] + q.n); S.push(S[i] + q.s); Q.push(Q[i] + q.k); });
+    const biaya = (i, j) => { const s = S[j] - S[i]; return Q[j] - Q[i] - s * s / (N[j] - N[i]); };      // kelompok i..j-1
+    let C = [0]; for (let j = 1; j <= m; j++) C.push(biaya(0, j));
+    const dari = [];
+    for (let k = 1; k < K; k++) {
+      const E = new Array(m + 1).fill(Infinity), D = new Array(m + 1).fill(0);
+      for (let j = k + 1; j <= m; j++) for (let i = k; i < j; i++) { const c = C[i] + biaya(i, j); if (c < E[j]) { E[j] = c; D[j] = i; } }
+      C = E; dari.push(D);
+    }
+    const R = []; for (let k = K - 1, j = m; k >= 0; k--) { const i = k ? dari[k - 1][j] : 0; R.unshift((S[j] - S[i]) / (N[j] - N[i])); j = i; }
+    return R;
+  }
+
+  /* Mencocokkan K kelompok ke ukuran pipa. Yang dicari: garis tengah tiap kelompok (bebas, asal berurutan dari kecil ke besar)
+     dan kemiringan foto, yang hanya boleh bergeser sedikit dari yang terukur pada pipa sebelah-menyebelah.
+     harap = selisih log antar ukuran menurut daftar pipa, hanya penimbang kalau fotonya sendiri tidak jelas. */
+  const PATUH = 3;                                 // seberapa kuat perbandingan di daftar pipa dipegang, dibanding ukuran yang terukur di foto
+  function cocokkan(Q, M, awal, harap, kali) {
+    const n = Q.length, K = awal.length, R = new Float64Array(n * K) ; let m = awal.slice(), b = M.b, c = M.c, sg = 0.08, nilai = -Infinity;
+    const min = harap.map((g) => Math.max(0.07, 0.4 * g));
+    let jum = new Array(K).fill(1);
+    // dua ukuran yang berbeda tidak boleh berimpit: yang isinya lebih sedikit digeser menjauh
+    const renggang = () => {
+      const p = jum.indexOf(Math.max(...jum));
+      for (let k = p + 1; k < K; k++) m[k] = Math.max(m[k], m[k - 1] + min[k - 1]);
+      for (let k = p - 1; k >= 0; k--) m[k] = Math.min(m[k], m[k + 1] - min[k]);
+    };
+    renggang();
+    for (let it = 0; it < kali; it++) {
+      nilai = 0; jum = new Array(K).fill(0); const jl = new Array(K).fill(0), k2 = 1 / (2 * sg * sg), pk = 1 / (sg * 2.5066 * K); let ss = 0, sw = 0;
+      for (let i = 0; i < n; i++) {
+        const q = Q[i], z = q.l - Math.log(1 + b * q.u + c * q.v); let tot = 0.008;
+        for (let k = 0; k < K; k++) { const e = z - m[k]; tot += R[i * K + k] = pk * Math.exp(-e * e * k2); }
+        nilai += Math.log(tot);
+        for (let k = 0; k < K; k++) { const r = R[i * K + k] /= tot, e = z - m[k]; jum[k] += r; jl[k] += r * z; ss += r * e * e; sw += r; }
+      }
+      if (it === kali - 1) break;
+      sg = Math.min(0.12, Math.max(0.02, Math.sqrt(ss / Math.max(1, sw))));
+      // kemiringan: hanya dari perubahan ukuran di dalam kelompok yang sama
+      const gu = new Array(K).fill(0), gv = new Array(K).fill(0), ge = new Array(K).fill(0), G = Q.map((q) => { const s = 1 + b * q.u + c * q.v; return [q.u / s, q.v / s, q.l - Math.log(s)]; });
+      G.forEach((g, i) => { for (let k = 0; k < K; k++) { const r = R[i * K + k]; gu[k] += r * g[0]; gv[k] += r * g[1]; ge[k] += r * g[2]; } });
+      const lam = (sg / M.galat) ** 2; let A = lam, B = 0, C = lam, p = lam * (M.b - b), q = lam * (M.c - c);
+      G.forEach((g, i) => { for (let k = 0; k < K; k++) { const r = R[i * K + k]; if (r < 1e-6) continue; const w = jum[k], x = g[0] - gu[k] / w, y = g[1] - gv[k] / w, e = g[2] - ge[k] / w; A += r * x * x; B += r * x * y; C += r * y * y; p += r * x * e; q += r * y * e; } });
+      const D = A * C - B * B, db = (C * p - B * q) / D, dc = (A * q - B * p) / D, batas = 0.5 * M.galat;
+      b = Math.min(M.b + batas, Math.max(M.b - batas, b + db)); c = Math.min(M.c + batas, Math.max(M.c - batas, c + dc));
+      const h = Math.hypot(b, c); if (h > 0.9) { b *= 0.9 / h; c *= 0.9 / h; }
+      // garis tengah tiap kelompok; kelompok yang kosong diletakkan menurut daftar pipa
+      const zz = Q.map((q) => q.l - Math.log(1 + b * q.u + c * q.v)); jl.fill(0); Q.forEach((q, i) => { for (let k = 0; k < K; k++) jl[k] += R[i * K + k] * zz[i]; });
+      const kuat = 2 * sg * sg * PATUH * n, lama = m.slice();
+      m = m.map((v, k) => { let s = jl[k], w = jum[k]; if (k) { s += kuat * (lama[k - 1] + harap[k - 1]); w += kuat; } if (k < K - 1) { s += kuat * (lama[k + 1] - harap[k]); w += kuat; } return s / w; });
+      renggang();
+    }
+    const beda = m.reduce((s, v, k) => (k ? s + PATUH * n * (v - m[k - 1] - harap[k - 1]) ** 2 : s), 0), kosong = jum.filter((j) => j < 0.8).length;
+    return { m, b, c, sg, jum, nilai: nilai - beda - kosong * (3 + 0.05 * n) };
+  }
+
+  function terbaik(Q, M, harap) {
+    const K = harap.length + 1, z = Q.map((q) => q.l - Math.log(1 + M.b * q.u + M.c * q.v)).sort((a, b) => a - b), n = z.length, awal = [], per = (f) => z[Math.min(n - 1, Math.floor(n * f))];
+    const p = potong(z, K); if (p) awal.push(p);
+    // jurang paling lebar di antara ukuran yang berurutan
+    const celah = z.map((v, i) => [i ? v - z[i - 1] : 0, i]).filter((q) => q[1] >= Math.min(2, n / 50) && q[1] <= n - Math.min(2, n / 50)).sort((a, b) => b[0] - a[0]).slice(0, K - 1).map((q) => q[1]).sort((a, b) => a - b);
+    if (celah.length === K - 1) { const J = [0, ...celah, n]; awal.push(J.slice(1).map((j, k) => { let s = 0; for (let i = J[k]; i < j; i++) s += z[i]; return s / (j - J[k]); })); }
+    // letak menurut perbandingan di daftar pipa, digeser ke beberapa kemungkinan
+    const L = [0]; harap.forEach((g) => L.push(L[L.length - 1] + g));
+    for (const f of [0.02, 0.25, 0.5, 0.75, 0.98]) for (let k = 0; k < K; k++) awal.push(L.map((v) => per(f) + v - L[k]));
+    const e = (per(0.98) - per(0.02)) / L[K - 1]; if (e > 0.4) awal.push(L.map((v) => per(0.02) + v * e));
+    // semua titik awal dicoba dulu pada sebagian pipa supaya ribuan pipa tetap cepat, lalu yang terbaik diselesaikan dengan semuanya
+    const C = n > 300 ? Q.filter((q, i) => Math.floor(i * 300 / n) !== Math.floor((i - 1) * 300 / n)) : Q, coba = [];
+    for (const a of awal) coba.push(cocokkan(C, M, a, harap, 12));
+    let baik = null;
+    for (const c of coba.sort((a, b) => b.nilai - a.nilai).slice(0, 4)) { const h = cocokkan(Q, M, c.m, harap, 30); if (!baik || h.nilai > baik.nilai) baik = h; }
+    return baik;
+  }
+
+  /* Berapa macam ukuran yang tampak di foto: banyaknya puncak yang benar-benar terpisah pada z (log ukuran yang sudah dikoreksi).
+     Kelompok ditambah satu per satu dengan membelah yang sudah ada. Tambahan hanya diterima kalau jauh lebih cocok, isinya cukup,
+     dan jaraknya jelas. */
+  function macamUkuran(z, maks) {
+    const n = z.length, B = new Map(); for (const v of z) { const k = Math.round(v / 0.005); B.set(k, (B.get(k) || 0) + 1); }
+    const s = z.slice().sort((a, b) => a - b), H = [...B].map(([k, j]) => [k * 0.005, j]), min = Math.max(3, 0.01 * n);
+    const pas = (m, w, sg, kali) => {
+      const K = m.length, r = new Array(K); let nilai = 0;
+      for (let it = 0; it < kali; it++) {
+        const jr = new Array(K).fill(0), jz = new Array(K).fill(0); let ss = 0, sw = 0; nilai = 0;
+        for (const [v, j] of H) {
+          let tot = 0.002; for (let k = 0; k < K; k++) tot += r[k] = w[k] * Math.exp(-(((v - m[k]) / sg) ** 2) / 2) / (sg * 2.5066);
+          nilai += j * Math.log(tot); for (let k = 0; k < K; k++) { const q = j * r[k] / tot; jr[k] += q; jz[k] += q * v; ss += q * (v - m[k]) ** 2; sw += q; }
+        }
+        m = m.map((v, k) => (jr[k] > 1e-6 ? jz[k] / jr[k] : v)); w = jr.map((v) => Math.max(1e-6, v / n)); sg = Math.min(0.12, Math.max(0.02, Math.sqrt(ss / sw)));
+      }
+      return { m, w, sg, nilai: nilai - 1.5 * K * Math.log(n) };
+    };
+    let kini = pas([z.reduce((s, v) => s + v, 0) / n], [1], 0.12, 10), baik = kini, K = 1;
+    while (kini.m.length < maks) {
+      let lanjut = null; const uji = (m, w) => { const h = pas(m, w, Math.max(0.04, Math.min(0.08, kini.sg)), 25); if (!lanjut || h.nilai > lanjut.nilai) lanjut = h; }, p = potong(s, kini.m.length + 1);
+      if (p) uji(p, p.map(() => 1 / p.length));
+      kini.m.forEach((v, k) => { for (const d of [0.08, 0.25, 0.7]) { const m = kini.m.slice(), w = kini.w.slice(); m.splice(k, 1, v - d, v + d); w.splice(k, 1, w[k] / 2, w[k] / 2); uji(m, w); } });
+      kini = lanjut; const u = kini.m.map((v, k) => [v, kini.w[k] * n]).sort((a, b) => a[0] - b[0]);
+      if (kini.nilai > baik.nilai && !u.some((q, k) => q[1] < min || (k && q[0] - u[k - 1][0] < Math.max(0.09, 3.2 * kini.sg)))) { baik = kini; K = u.length; }
+    }
+    return K;
   }
 
   /* P: [{ x, y, d }] dengan d garis tengah di foto; inci: ukuran terurut dari kecil. Hasil: ukuran = indeks ukuran tiap pipa,
-     ragu = bagian pipa (0..1) yang pembagiannya tidak meyakinkan. */
+     ragu = bagian pipa (0..1) yang pembagiannya tidak meyakinkan, terlihat = banyaknya ukuran yang tampak di foto. */
   function bagi(P, inci) {
-    const n = P.length, K = inci.length, D = inci.map(luar), L = D.map(Math.log);
-    if (!n || K < 2) return { ukuran: P.map(() => 0), ragu: 0, sebar: 0 };
+    const n = P.length, K = inci.length, L = inci.map((i) => Math.log(luar(i)));
+    if (!n || K < 2) return { ukuran: P.map(() => 0), ragu: 0, terlihat: 0 };
     const X = P.map((p) => p.x), Y = P.map((p) => p.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), S = Math.max(x1 - x0, y1 - y0, 1) / 2;
-    const Q = P.map((p) => ({ u: (p.x - (x0 + x1) / 2) / S, v: (p.y - (y0 + y1) / 2) / S, d: p.d, l: Math.log(p.d), k: p.d / 2 / S })), M = kemiringan(Q);
-
-    /* Satu kali pencocokan (EM) mulai dari skala w. Kemiringannya dijaga dekat dengan yang terukur dari pipa sebelah.
-       Pengukuran yang meleset jauh tidak ikut menarik skala (kelompok "lain"). */
-    function cocokkan(data, w, kali) {
-      const m = data.length, R = new Float64Array(m * K), pi = new Array(K).fill(1 / K); let sg = 0.12, nilai = -Infinity;
-      for (let it = 0; it < kali; it++) {
-        nilai = 0; const jum = new Array(K).fill(0), k2 = 1 / (2 * sg * sg); let ss = 0, sw = 0;
-        for (let i = 0; i < m; i++) {
-          const q = data[i], sk = w[0] + w[1] * q.u + w[2] * q.v; if (!(sk > 1e-9)) return null;
-          const ls = Math.log(sk); let tot = 0.02 * 0.4;
-          for (let k = 0; k < K; k++) { const e = q.l - ls - L[k]; tot += R[i * K + k] = Math.exp(-e * e * k2) / (sg * 2.5066 * K); }
-          nilai += Math.log(tot);
-          for (let k = 0; k < K; k++) { const r = R[i * K + k] /= tot, e = q.l - ls - L[k]; jum[k] += r; ss += r * e * e; sw += r; }
-        }
-        for (let k = 0; k < K; k++) pi[k] = (jum[k] + 0.5) / (m + 0.5 * K);
-        sg = Math.min(0.12, Math.max(0.025, Math.sqrt(ss / Math.max(1, sw))));
-        const A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], B = [0, 0, 0];
-        for (let i = 0; i < m; i++) {
-          const q = data[i], g = [1, q.u, q.v], sk = w[0] + w[1] * q.u + w[2] * q.v, bb = 1 / (sk * sk);
-          for (let k = 0; k < K; k++) {
-            const r = R[i * K + k] * bb, t = q.d / D[k]; if (r < 1e-12) continue;
-            for (let a = 0; a < 3; a++) { B[a] += r * g[a] * t; for (let b = 0; b < 3; b++) A[a][b] += r * g[a] * g[b]; }
-          }
-        }
-        const lam = Math.pow(sg / M.galat, 2) / (w[0] * w[0]);
-        A[1][1] += lam; A[2][2] += lam; B[1] += lam * M.b * w[0]; B[2] += lam * M.c * w[0];
-        if (!(w = selesaikan(A, B))) return null;
-      }
-      // semua ukuran disebut pengguna, jadi skala yang membuat salah satunya kosong kurang mungkin
-      const kosong = pi.filter((p) => p * m < 1.2).length, tilt = Math.hypot(w[1] / w[0] - M.b, w[2] / w[0] - M.c) / M.galat;
-      return { w, sg, pi, nilai: nilai - kosong * (3 + 0.05 * m) - tilt * tilt / 2 };
-    }
-
-    const contoh = n > AWAL ? Q.filter((q, i) => Math.floor(i * AWAL / n) !== Math.floor((i - 1) * AWAL / n)) : Q;
-    const ur = contoh.map((q) => q.d).sort((a, b) => a - b), per = (f) => ur[Math.min(ur.length - 1, Math.floor(ur.length * f))];
-    const calon = [], mulai = [];
-    for (const f of [0.02, 0.2, 0.5, 0.8, 0.98]) for (let k = 0; k < K; k++) mulai.push(per(f) / D[k]);
-    mulai.push(Math.sqrt(per(0.03) / D[0] * per(0.97) / D[K - 1]));
-    const beda = mulai.sort((a, b) => a - b).filter((s, i, A) => !i || s > A[i - 1] * 1.03);
-    for (const s of beda) { const h = cocokkan(contoh, [s, s * M.b, s * M.c], 12); if (h) calon.push(h); }
-    calon.sort((a, b) => b.nilai - a.nilai);
-    let baik = null;
-    for (const c of calon.slice(0, 8)) { const h = cocokkan(Q, c.w, 30); if (h && (!baik || h.nilai > baik.nilai)) baik = h; }
-    if (!baik) return { ukuran: P.map(() => 0), ragu: 0, sebar: 0 };
-    const { w, sg, pi } = baik; let ragu = 0;
-    const ukuran = Q.map((q) => {
-      const ls = Math.log(Math.max(1e-9, w[0] + w[1] * q.u + w[2] * q.v)); let bk = 0, bn = -Infinity, bd = -Infinity, em = Infinity;
-      for (let k = 0; k < K; k++) {
-        const e = (q.l - ls - L[k]) / sg, s = Math.log(pi[k]) * 0.5 - e * e / 2; em = Math.min(em, Math.abs(e));
-        if (s > bn) { bd = bn; bn = s; bk = k; } else if (s > bd) bd = s;
-      }
-      if (bn - bd < 2 || em > 3.5) ragu++;           // hampir sama cocok dengan ukuran lain, atau tidak cocok dengan semuanya
-      return bk;
+    const Q = P.map((p) => ({ u: (p.x - (x0 + x1) / 2) / S, v: (p.y - (y0 + y1) / 2) / S, d: p.d, l: Math.log(p.d), k: p.d / 2 / S })), M = n < 15 ? { b: 0, c: 0, galat: 0.01 } : rapikan(Q, kemiringan(Q));      // pipa sedikit: kemiringan tidak bisa diukur
+    const h = terbaik(Q, M, L.slice(1).map((v, k) => v - L[k]));
+    const z = Q.map((q) => q.l - Math.log(Math.max(1e-6, 1 + h.b * q.u + h.c * q.v))); let ragu = 0;
+    const ukuran = z.map((v) => {
+      const e = h.m.map((m) => Math.abs(v - m) / h.sg), k = e.indexOf(Math.min(...e));      // garis tengah yang paling dekat
+      const lain = Math.min(...e.filter((v, j) => j !== k)); if (lain * lain - e[k] * e[k] < 4 || e[k] > 3.5) ragu++;
+      return k;
     });
-    return { ukuran, ragu: ragu / n, sebar: sg, skala: w, miring: M };
-  }
-
-  function selesaikan(A, B) {                      // aturan Cramer 3 x 3
-    const d = (a, b, c) => a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
-    const D0 = d(A[0], A[1], A[2]); if (!(Math.abs(D0) > 1e-30)) return null;
-    const ganti = (k) => A.map((r, i) => r.map((v, j) => (j === k ? B[i] : v)));
-    return [0, 1, 2].map((k) => { const M = ganti(k); return d(M[0], M[1], M[2]) / D0; });
+    return { ukuran, ragu: ragu / n, terlihat: macamUkuran(z, Math.min(12, K + 6)) };
   }
 
   const api = { bagi, baca, tulis, luar };
