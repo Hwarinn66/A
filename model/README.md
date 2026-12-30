@@ -7,9 +7,9 @@ buat ulang dengan `python alat/ringan.py folder_gambar` setiap kali `pipa.onnx` 
 ## Model yang terpasang sekarang
 
 - YOLO11n, satu kelas `pipa`, masukan 960 x 960, keluaran `[1, 5, 18900]` (NMS dikerjakan di `ml.js`).
-- Dilatih dari 7 foto: `pipa_oranye_001`-`003` (berpelindung, 411 kotak) dan `pipa_001`-`004` (polos, 1.406 kotak).
-- 120 epoch, augmentasi miring, geser, skala 0,4-1,6, terang-gelap, dan warna.
-- Uji pada foto yang tidak ikut dilatih (model uji dengan 5 foto): berpelindung 140 dari 140, polos 168 dari 170.
+- Dilatih dari 51 foto dan 142 gambar video (30 Desember 2026), termasuk 14 foto tumpukan tidak rata yang banyak pipanya terlihat setengah.
+- Diuji pada 17 foto (3.901 pipa) yang tidak ikut dilatih, potongan otomatis: 68 pipa terlewat, 23 kotak lebih. Model sebelumnya: 141 terlewat, 11 kotak lebih.
+- Khusus pipa yang tertutup pipa lain sedikitnya 30%: 34 dari 164 terlewat. Model sebelumnya: 78 dari 164.
 - `ml.js` membuang kotak yang bukan pipa (tanah, palang, celah antarpipa, tulisan), tetapi menerima pipa berukuran lain di tumpukan campuran. Aturannya di fungsi `saring`.
 - Model dibuat dengan Ultralytics, yang berlisensi AGPL-3.0.
 
