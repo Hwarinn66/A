@@ -278,8 +278,9 @@
   }
 
   /* NMS tanpa membedakan kelas: satu pipa dihitung sekali.
-     Kotak dari potongan foto yang berbeda juga dibuang bila sebagian besar
-     berada di dalam kotak lain (IoS), karena itu pipa yang sama. */
+     Kotak yang terpotong tepi potongan foto juga dibuang bila sebagian besar berada di dalam kotak dari potongan
+     lain (IoS), karena itu pipa yang sama. Kalau dua-duanya utuh, itu memang dua pipa: yang satu separuh tertutup
+     yang lain, atau berada di dalamnya. */
   function nms(boxes, iou, ios) {
     boxes.sort((p, q) => q.score - p.score);
     const keep = [], dead = new Uint8Array(boxes.length);
@@ -296,7 +297,7 @@
         if (ih <= 0) continue;
         const inter = iw * ih, ba = (B.x2 - B.x1) * (B.y2 - B.y1);
         if (inter / (aa + ba - inter) > iou) dead[j] = 1;
-        else if (A.t !== B.t && inter / Math.min(aa, ba) > ios) dead[j] = 1;
+        else if (A.t !== B.t && (A.potong || B.potong) && inter / Math.min(aa, ba) > ios) dead[j] = 1;
       }
     }
     return keep;
@@ -324,19 +325,35 @@
      Kotak seukuran umum (0,5 sampai 1,8 kali ukuran tengah) selalu diterima. Kotak yang jauh lebih besar atau
      lebih kecil hanya diterima bila berperilaku seperti pipa: bentuknya bulat, ada sedikitnya 3 yang seukuran dan
      salah satunya bersebelahan, tidak saling menumpuk, dan menyambung ke tumpukan. Jalan, palang, celah antarpipa,
-     dan tulisan di foto gugur di salah satu syarat itu. */
-  function saring(all) {
+     dan tulisan di foto gugur di salah satu syarat itu. Dua hal lagi yang sah: ukuran yang berubah sedikit demi sedikit
+     dari pipa ke pipa sebelahnya (tumpukan difoto miring dari dekat), dan pipa kecil yang dimasukkan ke dalam pipa besar. */
+  function saring(all, roi) {
     const n = all.length; if (n < 5) return all;
     const P = all.map((b) => { const w = b.x2 - b.x1, h = b.y2 - b.y1; return { b, w, h, s: Math.sqrt(w * h), x: (b.x1 + b.x2) / 2, y: (b.y1 + b.y2) / 2, bulat: Math.max(w / h, h / w) <= 1.6 }; });
     const med = P.map((p) => p.s).sort((p, q) => p - q)[n >> 1], ok = new Uint8Array(n), antre = [];
     P.forEach((p, i) => { if (p.s >= 0.5 * med && p.s <= 1.8 * med) { ok[i] = 1; antre.push(i); } });
     if (antre.length === n) return all;
+    const isi = (p, q) => { const w = Math.min(p.b.x2, q.b.x2) - Math.max(p.b.x1, q.b.x1), h = Math.min(p.b.y2, q.b.y2) - Math.max(p.b.y1, q.b.y1); return w > 0 && h > 0 ? w * h : 0; };
+    const mirip = (a, b, k) => a < k * b && b < k * a, dekat = 0.03 * med;
+    const tepi = (p) => roi ? [p.b.x1 < roi.x + dekat || p.b.x2 > roi.x + roi.w - dekat, p.b.y1 < roi.y + dekat || p.b.y2 > roi.y + roi.h - dekat] : [false, false];
+    for (let k = 0; k < antre.length; k++) {
+      const p = P[antre[k]]; if (tepi(p).some(Boolean)) continue;
+      P.forEach((q, j) => {
+        if (ok[j]) return; const [dx, dy] = tepi(q);
+        // sisi yang terpotong tepi foto tidak bisa dibandingkan; cukup sedikitnya sepertiga pipanya terlihat
+        if (dx || dy) { if (dx && dy || !(dx ? mirip(q.h, p.h, 1.5) && q.w > 0.35 * p.w && q.w < 1.5 * p.w : mirip(q.w, p.w, 1.5) && q.h > 0.35 * p.h && q.h < 1.5 * p.h)) return; }
+        else if (!mirip(q.s, p.s, 1.5) || Math.max(q.w / q.h, q.h / q.w) > 2.8 || !mirip(q.w / q.h, p.w / p.h, 1.6)) return;
+        if (Math.abs(p.x - q.x) > 0.65 * (p.w + q.w) || Math.abs(p.y - q.y) > 0.65 * (p.h + q.h)) return;
+        if (isi(p, q) > 0.45 * Math.min(p.w * p.h, q.w * q.h)) return; ok[j] = 1; antre.push(j);
+      });
+    }
     let calon = [];
     P.forEach((p, i) => {
       if (ok[i] || !p.bulat) return;
       let seukuran = 1, sebelah = false, tumpuk = 0;
       P.forEach((q, j) => {
-        const r = q.s / p.s; if (j === i || r <= 0.7 || r >= 1 / 0.7) return;
+        const r = q.s / p.s; if (q.bulat && r > 1.15 && r < 3 && isi(p, q) > 0.9 * p.w * p.h) sebelah = true;      // berada di dalam pipa yang lebih besar
+        if (j === i || r <= 0.7 || r >= 1 / 0.7) return;
         const iw = Math.min(p.b.x2, q.b.x2) - Math.max(p.b.x1, q.b.x1), ih = Math.min(p.b.y2, q.b.y2) - Math.max(p.b.y1, q.b.y1);
         if (iw > 0 && ih > 0 && iw * ih > 0.35 * Math.min(p.w * p.h, q.w * q.h)) tumpuk++;
         if (!q.bulat) return;
@@ -450,6 +467,7 @@
           const cut = (b.x1 <= T.x + pad && T.x > roi.x + 1) || (b.y1 <= T.y + pad && T.y > roi.y + 1) ||
                       (b.x2 >= T.x + T.w - pad && T.x + T.w < roi.x + roi.w - 1) || (b.y2 >= T.y + T.h - pad && T.y + T.h < roi.y + roi.h - 1);
           if (small && cut) continue;
+          b.potong = cut;
         }
         all.push(b);
       }
@@ -460,8 +478,8 @@
       const cx = (b.x1 + b.x2) / 2, cy = (b.y1 + b.y2) / 2;
       return cx >= roi.x && cx <= roi.x + roi.w && cy >= roi.y && cy <= roi.y + roi.h;
     });
-    all.forEach((b) => { delete b.t; });
-    if (opt.sizeFilter !== false) all = pinggir(saring(all), conf, roi);
+    all.forEach((b) => { delete b.t; delete b.potong; });
+    if (opt.sizeFilter !== false) all = pinggir(saring(all, roi), conf, roi);
     return { boxes: all, ms: performance.now() - t0, tiles: tiles.length };
   }
 

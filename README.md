@@ -151,6 +151,15 @@ Dulu kotak yang ukurannya di luar 0,5 sampai 1,8 kali ukuran umum selalu dibuang
 | 7 foto seragam (1.817 pipa): pipa benar / deteksi salah | 1.811 / 30 | 1.813 / 30 |
 | 9 foto campuran (4.717 pipa): pipa benar / deteksi salah | 2.142 / 219 | 2.274 / 227 |
 
+Aturan itu masih membuang pipa besar di foto miring dari dekat, pipa yang terpotong tepi foto, dan pipa di dalam pipa. Sekarang ukuran boleh berubah sedikit demi sedikit dari pipa ke pipa sebelahnya, pipa di tepi foto cukup terlihat sepertiganya, dan pipa kecil di dalam pipa besar ikut dihitung. Hasilnya dengan `pipa.onnx`:
+
+| | Sebelum | Sesudah |
+|---|---|---|
+| 50 foto tumpukan (21.613 pipa): terlewat / deteksi salah | 281 / 63 | 270 / 67 |
+| 79 frame jarak dekat (3.097 pipa): terlewat / deteksi salah | 243 / 26 | 131 / 32 |
+
+Yang masih paling sering terlewat adalah pipa yang separuh tertutup pipa di depannya. Di 50 foto itu, pipa yang terlihat penuh terlewat 0,6%, sedangkan yang lebih dari 15% ujungnya tertutup terlewat 9%. Itu batas modelnya, jadi perlu dilatih ulang dengan contoh yang lebih banyak.
+
 Tujuh foto seragam itu ikut dilatih ke model, sembilan foto campuran tidak. Saringan bukan lagi penghambat utama di foto campuran; sisanya terlewat karena modelnya belum pernah dilatih dengan pipa sekecil atau sewarna itu. Hitungan dari **video** masih menganggap semua pipa satu ukuran, jadi tumpukan beda ukuran dihitung lewat foto.
 
 Batasan model sekarang: datanya baru 7 foto yang diambil lurus dari depan dengan jarak sedang. Foto yang sangat dekat, sangat miring, warna pelindung selain oranye, atau cahaya sore belum pernah dilihat model; untuk itu tambah data dan latih ulang (lihat [`model/README.md`](model/README.md)). Cara **Warna pelindung** tetap tersedia sebagai cadangan.
