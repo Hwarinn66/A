@@ -7,9 +7,9 @@
    Berkas itu tersimpan sendiri saat pertama kali menghitung, di simpanan
    terpisah yang tidak ikut terhapus ketika VERSI naik. Kalau berkasnya diganti di GitHub,
    salinan di HP ikut diperbarui saat ada sinyal. */
-const VERSI = 'hitung-pipa-v31';
+const VERSI = 'hitung-pipa-v32';
 const BESAR = 'hitung-pipa-besar';
-const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'video.js', 'peta.js', 'putar.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const BERKAS = ['./', 'index.html', 'style.css', 'detector.js', 'ml.js', 'video.js', 'peta.js', 'putar.js', 'ukuran.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 // simpan semua berkas situs; cache: 'reload' supaya tidak menyimpan salinan lama dari cache browser
 const simpanSemua = () => caches.open(VERSI).then((c) => c.addAll(BERKAS.map((u) => new Request(u, { cache: 'reload' }))));

@@ -20,7 +20,8 @@
     inVid: $('#inVid'), inVidCam: $('#inVidCam'), btnVid: $('#btnVid'), btnVidCam: $('#btnVidCam'), btnVid2: $('#btnVid2'), btnBatal: $('#btnBatal'),
     tally: $('#tally'), hintRow: $('#hintRow'), vidBox: $('#vidBox'), vidOpen: $('#vidOpen'), vidWrap: $('#vidWrap'), vidEl: $('#vidEl'), vidCv: $('#vidCv'), vidN: $('#vidN'),
     btnMp4: $('#btnMp4'), vidMsg: $('#vidMsg'), vidProses: $('#vidProses'), vidMaju: $('#vidMaju'), vidStop: $('#vidStop'),
-    tilesRow: $('#tilesRow'), resRow: $('#resRow')
+    tilesRow: $('#tilesRow'), resRow: $('#resRow'),
+    ukuranBar: $('#ukuranBar'), ukuranTuju: $('#ukuranTuju'), ukuranBox: $('#ukuranBox'), inci: $('#inci'), btnUkur: $('#btnUkur')
   };
 
   const COLOR_KEY = 'hitung-pipa-warna';
@@ -48,6 +49,7 @@
     showMask: false, maskCanvas: null, busy: false,
     undo: [], z: { s: 1, tx: 0, ty: 0 },
     banding: false, garis: 0.5,   // sebelum / sesudah: foto dibelah di garis (0..1 dari lebar bingkai)
+    inci: [], lihat: null, tuju: 0, bagian: 0,   // pipa campuran: ukuran yang ditulis, ukuran yang ditampilkan (null = semua), tujuan Ubah ukuran, penanda perubahan
     noKecil: 0,                   // banyaknya nomor yang belum ditampilkan karena terlalu kecil di layar
     vid: null                     // hitung dari video: { v, R (hasil), titik, batal }
   };
@@ -58,6 +60,7 @@
     add: 'Ketuk di foto tempat pipa yang terlewat.',
     del: 'Ketuk satu pipa untuk menghapusnya, atau lingkari banyak pipa sekaligus.',
     delBesar: 'Ketuk satu pipa, atau lingkari banyak pipa sekaligus. Geser foto dengan dua jari.',
+    ukur: 'Pilih ukuran yang benar, lalu ketuk pipanya atau lingkari banyak pipa sekaligus.',
     pick: 'Ketuk satu pelindung pipa di foto untuk mengambil warnanya. Bisa lebih dari satu warna.',
     preset: 'Ketuk warna pelindung yang ada di tumpukan. Boleh lebih dari satu.',
     vid: 'Ada blok lain di sebelahnya? Ketuk satu pipa di blok yang mau dihitung.',
@@ -107,12 +110,19 @@
   }
 
   function resetResults(full) {
-    st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = []; st.banding = false;
-    if (full) { st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
+    st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = []; st.banding = false; st.lihat = null;
+    if (full) { st.inci = []; el.inci.value = ''; st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
     updateTally();
   }
 
   /* ---------- gambar ---------- */
+
+  /* Pipa campuran: tiap pipa punya u = urutan ukurannya di st.inci. Warna lingkaran mengikuti ukuran itu.
+     Merah tidak dipakai karena berarti akan dihapus. */
+  const WARNA = ['#2BE37A', '#FFB020', '#45A6FF', '#FF6AD5', '#F7F052', '#22E0E0', '#B69CFF', '#FFFFFF'];
+  const campur = () => st.inci.length > 1 && !st.vid && usesML();
+  const tampak = (c) => st.lihat == null || c.u === st.lihat;
+  const warnaPipa = (c, biasa) => campur() && c.u != null ? WARNA[c.u % WARNA.length] : biasa;
 
   function lukisFoto() {
     const ctx = el.cv.getContext('2d');
@@ -163,15 +173,16 @@
     ctx.lineWidth = lw;
     ctx.strokeStyle = '#2BE37A';
     st.auto.forEach((c, i) => {
-      if (st.removed.has(i)) return;
-      ctx.strokeStyle = laso && laso.auto.has(i) ? '#FF4D4D' : '#2BE37A';
+      if (st.removed.has(i) || !tampak(c)) return;
+      ctx.strokeStyle = laso && laso.auto.has(i) ? laso.warna : warnaPipa(c, '#2BE37A');
       ctx.setLineDash(c.fill ? [lw * 2.5, lw * 1.5] : []);   // putus-putus = pipa yang masuk ke dalam
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
     });
     ctx.setLineDash([]);
     if (st.vid) nomorPeta(ctx, z);
     st.added.forEach((c, i) => {
-      ctx.strokeStyle = laso && laso.added.has(i) ? '#FF4D4D' : '#3AA0FF';
+      if (!tampak(c)) return;
+      ctx.strokeStyle = laso && laso.added.has(i) ? laso.warna : warnaPipa(c, '#3AA0FF');
       ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2); ctx.stroke();
     });
     if (laso) lukisLaso(ctx);
@@ -214,9 +225,9 @@
 
   let nomor = null;                                // hasil terakhir, dihitung ulang hanya bila pipanya berubah
   function daftarNomor() {
-    const kunci = [...st.removed].join() + '|' + st.added.map((c) => c.x + ',' + c.y).join();
+    const kunci = st.lihat + '|' + st.bagian + '|' + [...st.removed].join() + '|' + st.added.map((c) => c.x + ',' + c.y).join();
     if (!nomor || nomor.auto !== st.auto || nomor.kunci !== kunci) {
-      const P = st.auto.filter((c, i) => !st.removed.has(i)).concat(st.added);
+      const P = sisaPipa().filter(tampak);
       nomor = { auto: st.auto, kunci, L: urutNomor(P).map((i, n) => ({ x: P[i].x, y: P[i].y, r: P[i].r, no: String(n + 1) })) };
     }
     return nomor.L;
@@ -475,21 +486,83 @@
         conf: mlConf(), iou: 0.5, tiles, roi,
         onTile: (i, n) => { if (n > 1) el.btnRun.textContent = 'Menghitung ' + i + '/' + n; }
       });
-      st.auto = res.boxes.map((b) => ({
-        x: (b.x1 + b.x2) / 2 / k, y: (b.y1 + b.y2) / 2 / k,
-        r: ((b.x2 - b.x1) + (b.y2 - b.y1)) / 4 / k, score: b.score
-      }));
+      const A = roi || { x: 0, y: 0, w: st.src.naturalWidth, h: st.src.naturalHeight };
+      st.auto = res.boxes.map((b) => {
+        const w = b.x2 - b.x1, h = b.y2 - b.y1, d = Math.max(w, h), t = d * 0.06;
+        const px = b.x1 < A.x + t || b.x2 > A.x + A.w - t, py = b.y1 < A.y + t || b.y2 > A.y + A.h - t;      // terpotong tepi kiri/kanan, atas/bawah
+        return {
+          x: (b.x1 + b.x2) / 2 / k, y: (b.y1 + b.y2) / 2 / k, r: (w + h) / 4 / k, score: b.score,
+          d: d / k,                                  // sisi panjang: ujung pipa yang difoto miring jadi lonjong, tapi tingginya tetap
+          tepi: (px && py) || (px && w < 0.3 * h) || (py && h < 0.3 * w)      // tinggal sepotong: ukuran aslinya tidak terlihat
+        };
+      });
       st.removed = new Set(); st.added = []; st.undo = [];
       const rs = st.auto.map((c) => c.r).sort((a, b) => a - b);
       st.radius = rs.length ? rs[rs.length >> 1] : null;
       st.counted = true;
       if (!st.auto.length) {
         showMsg('Tidak ada pipa yang terdeteksi. Coba naikkan sensitivitas, atau foto lebih dekat.');
-      }
+      } else bagiUkuran();
     } catch (e) {
       showMsg(mlErrorText(e));
     }
     setBusy(false); updateTally(); refreshUI(); render();
+  }
+
+  /* ---------- pipa campuran: dibagi menurut ukuran yang ditulis pengguna ---------- */
+
+  const sisaPipa = () => st.auto.filter((c, i) => !st.removed.has(i)).concat(st.added);
+  const namaUkuran = (k) => PipaUkuran.tulis(st.inci[k]) + ' inci';
+  function jumlahUkuran() { const n = st.inci.map(() => 0); if (campur()) sisaPipa().forEach((c) => { n[c.u]++; }); return n; }
+
+  // dipanggil setelah menghitung, dan setiap kali tulisan ukurannya diganti (tanpa menghitung ulang)
+  function bagiUkuran() {
+    st.inci = PipaUkuran.baca(el.inci.value); st.lihat = null; st.tuju = 0; st.bagian++;
+    if (st.tool === 'ukur') st.tool = null;
+    st.undo = st.undo.filter((u) => u.t !== 'ukur');
+    if (!campur() || !total()) return;
+    const semua = st.auto.concat(st.added), utuh = semua.filter((c) => !c.tepi), pakai = utuh.length ? utuh : semua;
+    const h = PipaUkuran.bagi(pakai.map((c) => ({ x: c.x, y: c.y, d: c.d || 2 * c.r })), st.inci);
+    pakai.forEach((c, i) => { c.u = h.ukuran[i]; });
+    // pipa yang tinggal sepotong di tepi foto mengikuti ukuran pipa di sebelahnya
+    if (utuh.length) semua.filter((c) => c.tepi).forEach((c) => {
+      const L = utuh.map((q) => [Math.hypot(q.x - c.x, q.y - c.y) - q.r, q.u, q.d]).filter((q) => q[2] > 0.85 * c.d).sort((a, b) => a[0] - b[0]).slice(0, 3).map((q) => q[1]);
+      c.u = !L.length ? st.inci.length - 1 : L.length === 3 && L[1] === L[2] ? L[1] : L[0];
+    });
+    if (h.ragu > 0.08) showMsg('Beberapa pipa sulit dibedakan ukurannya di foto ini. Periksa warnanya, lalu betulkan dengan Ubah ukuran.');
+  }
+  let jedaInci = 0;
+  function inciBerubah() {
+    clearTimeout(jedaInci);
+    if (!st.counted || st.busy || st.vid || !usesML() || PipaUkuran.baca(el.inci.value).join() === st.inci.join()) return;
+    hideMsg(); bagiUkuran(); updateTally(); refreshUI(); render();
+  }
+  el.inci.addEventListener('input', () => { clearTimeout(jedaInci); jedaInci = setTimeout(inciBerubah, 700); });
+  el.inci.addEventListener('change', inciBerubah);
+  el.inci.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') el.inci.blur(); });
+
+  function tombolUkuran(k, n, ditekan, klik) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'uk'; b.setAttribute('aria-pressed', String(ditekan));
+    if (k != null) { const i = document.createElement('i'); i.style.background = WARNA[k % WARNA.length]; b.append(i); }
+    const s = document.createElement('span'); s.textContent = k == null ? 'Semua' : namaUkuran(k); b.append(s);
+    if (n != null) { const j = document.createElement('b'); j.textContent = String(n); b.append(j); }
+    b.addEventListener('click', klik); return b;
+  }
+  function tampilkanUkuran() {
+    const ada = campur() && st.counted && total() > 0, n = ada ? jumlahUkuran() : [];
+    el.ukuranBar.hidden = el.btnUkur.hidden = !ada; el.ukuranTuju.hidden = !ada || st.tool !== 'ukur';
+    el.ukuranBar.replaceChildren(...(!ada ? [] : [null, ...n.keys()].map((k) => tombolUkuran(k, k == null ? total() : n[k], st.lihat === k, () => {
+      st.lihat = st.lihat === k ? null : k; if (st.tuju === st.lihat) st.tuju = (st.tuju + 1) % st.inci.length;
+      refreshUI(); render(); el.ukuranBar.children[k == null ? 0 : k + 1].focus({ preventScroll: true });
+    }))));
+    el.ukuranTuju.replaceChildren(...(el.ukuranTuju.hidden ? [] : [...n.keys()].map((k) => tombolUkuran(k, null, st.tuju === k, () => {
+      st.tuju = k; refreshUI(); el.ukuranTuju.children[k].focus({ preventScroll: true });
+    }))));
+  }
+  function ubahUkuran(L) {
+    L = L.filter((c) => c.u !== st.tuju); if (!L.length) return;
+    st.undo.push({ t: 'ukur', L: L.map((c) => [c, c.u]) }); L.forEach((c) => { c.u = st.tuju; }); st.bagian++;
+    updateTally(); refreshUI();
   }
 
   /* ---------- hitung dari video ---------- */
@@ -774,8 +847,8 @@
       g.roi0 = st.roi ? { ...st.roi } : null;
       g.kind = hit ? hit.kind : 'draw';
       if (hit && hit.e) g.e = hit.e;
-    } else if (st.tool === 'del') {
-      g.kind = 'laso';                           // seret = melingkari pipa yang mau dihapus; ketuk tetap menghapus satu
+    } else if (st.tool === 'del' || st.tool === 'ukur') {
+      g.kind = 'laso';                           // seret = melingkari banyak pipa; ketuk tetap mengenai satu
     } else if (st.z.s > 1) {
       g.kind = 'pan'; g.z0 = { ...st.z };       // saat diperbesar, seret = geser foto; ketuk tetap berfungsi
     }
@@ -845,6 +918,7 @@
     if (st.vid && !st.vid.R) ketukBlok(p);
     else if (st.tool === 'add') addCircle(p);
     else if (st.tool === 'del') delCircle(p);
+    else if (st.tool === 'ukur') { const c = pipaDi(p); if (c) { ubahUkuran([c.auto != null ? st.auto[c.auto] : st.added[c.added]]); render(); } }
     else if (st.colorMode === 'samples' && !st.tool && !usesML()) pickColor(p);
   }
   el.cv.addEventListener('pointerup', (ev) => endPointer(ev, false));
@@ -864,32 +938,37 @@
   function addCircle(p) {
     // di tumpukan campuran ukurannya berbeda-beda: ikuti pipa terdekat
     let dekat = null, bd = Infinity;
-    if (!st.vid) st.auto.forEach((c, i) => { if (st.removed.has(i)) return; const d = Math.hypot(c.x - p.x, c.y - p.y) - c.r; if (d < bd) { bd = d; dekat = c; } });
+    if (!st.vid) st.auto.forEach((c, i) => { if (st.removed.has(i) || !tampak(c)) return; const d = Math.hypot(c.x - p.x, c.y - p.y) - c.r; if (d < bd) { bd = d; dekat = c; } });
     const r = (dekat && dekat.r) || st.radius || (el.autoSize.checked ? 0.02 * st.w : (+el.size.value / 100) * st.w);
-    st.added.push({ x: p.x, y: p.y, r });
+    st.added.push({ x: p.x, y: p.y, r, d: (dekat && dekat.d) || 2 * r, u: st.lihat != null ? st.lihat : (dekat && dekat.u) || 0 });
     st.undo.push({ t: 'add' });
     st.counted = true; updateTally(); refreshUI(); render();
   }
 
-  function delCircle(p) {
+  // pipa yang terkena ketukan: { auto: i } atau { added: i }
+  function pipaDi(p) {
     const tol = cssToCanvas(18);               // jari lebih besar dari lingkaran kecil
     let best = null, bd = Infinity;
     st.auto.forEach((c, i) => {
-      if (st.removed.has(i)) return;
+      if (st.removed.has(i) || !tampak(c)) return;
       const d = Math.hypot(c.x - p.x, c.y - p.y);
       if (d < Math.max(c.r * 1.1, tol) && d < bd) { bd = d; best = { auto: i }; }
     });
     st.added.forEach((c, i) => {
+      if (!tampak(c)) return;
       const d = Math.hypot(c.x - p.x, c.y - p.y);
       if (d < Math.max(c.r * 1.1, tol) && d < bd) { bd = d; best = { added: i }; }
     });
-    if (!best) return;
+    return best;
+  }
+  function delCircle(p) {
+    const best = pipaDi(p); if (!best) return;
     if (best.auto != null) { st.removed.add(best.auto); st.undo.push({ t: 'delAuto', i: best.auto }); }
     else { const c = st.added.splice(best.added, 1)[0]; st.undo.push({ t: 'delAdded', c, i: best.added }); }
     updateTally(); refreshUI(); render();
   }
 
-  /* ---------- hapus banyak sekaligus: pipa dilingkari dengan jari ---------- */
+  /* ---------- banyak pipa sekaligus: dilingkari dengan jari, untuk dihapus atau diubah ukurannya ---------- */
 
   let laso = null;                                 // selama jari menggambar: { P: titik garisnya, auto, added: pipa di dalamnya }
   let jadwalLaso = 0;
@@ -907,11 +986,11 @@
     const P = laso.P, X = P.map((q) => q.x), Y = P.map((q) => q.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y);
     const kena = (c) => c.x >= x0 && c.x <= x1 && c.y >= y0 && c.y <= y1 && putaran(c.x, c.y, P) !== 0;
     laso.auto = new Set(); laso.added = new Set();
-    st.auto.forEach((c, i) => { if (!st.removed.has(i) && kena(c)) laso.auto.add(i); });
-    st.added.forEach((c, i) => { if (kena(c)) laso.added.add(i); });
+    st.auto.forEach((c, i) => { if (!st.removed.has(i) && tampak(c) && kena(c)) laso.auto.add(i); });
+    st.added.forEach((c, i) => { if (tampak(c) && kena(c)) laso.added.add(i); });
   }
   function tarikLaso(p0, p) {
-    if (!laso) laso = { P: [p0], auto: new Set(), added: new Set() };
+    if (!laso) laso = { P: [p0], auto: new Set(), added: new Set(), warna: st.tool === 'ukur' ? WARNA[st.tuju % WARNA.length] : '#FF4D4D' };
     const q = laso.P[laso.P.length - 1];
     if (Math.hypot(p.x - q.x, p.y - q.y) < cssToCanvas(3)) return;
     laso.P.push(p);
@@ -919,14 +998,15 @@
   }
   function lukisLaso(ctx) {
     ctx.save(); ctx.beginPath(); laso.P.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y))); ctx.closePath();
-    ctx.fillStyle = 'rgba(255,77,77,.22)'; ctx.fill(); ctx.lineJoin = 'round';
+    ctx.fillStyle = laso.warna + '38'; ctx.fill(); ctx.lineJoin = 'round';
     for (const [c, w] of [['#1B1E21', 4], ['#fff', 2]]) { ctx.strokeStyle = c; ctx.lineWidth = cssToCanvas(w); ctx.stroke(); }
     ctx.restore();
   }
   function lepasLaso(batal) {
     if (!batal) pilihLaso();
     const { auto, added } = laso; laso = null;
-    if (!batal && auto.size + added.size) {
+    if (!batal && st.tool === 'ukur') ubahUkuran([...auto].map((i) => st.auto[i]).concat([...added].map((i) => st.added[i])));
+    else if (!batal && auto.size + added.size) {
       const lepas = [...added].map((i) => ({ i, c: st.added[i] }));
       auto.forEach((i) => st.removed.add(i)); st.added = st.added.filter((c, i) => !added.has(i));
       st.undo.push({ t: 'delBanyak', auto: [...auto], added: lepas });
@@ -938,6 +1018,7 @@
   el.btnUndo.addEventListener('click', () => {
     const u = st.undo.pop(); if (!u) return;
     if (u.t === 'add') st.added.pop();
+    else if (u.t === 'ukur') { u.L.forEach(([c, k]) => { c.u = k; }); st.bagian++; }
     else if (u.t === 'delAuto') st.removed.delete(u.i);
     else if (u.t === 'delAdded') st.added.splice(u.i, 0, u.c);
     else if (u.t === 'delBanyak') { u.auto.forEach((i) => st.removed.delete(i)); u.added.forEach((q) => st.added.splice(q.i, 0, q.c)); }
@@ -1014,6 +1095,8 @@
     el.toolsBox.hidden = vid && !peta;
     el.methodBox.hidden = vid;
     el.colorBox.hidden = ml;
+    el.ukuranBox.hidden = vid || !ml; if (st.tool === 'ukur' && !campur()) st.tool = null;
+    tampilkanUkuran();
     el.btnMask.hidden = ml;
     el.autoSizeRow.hidden = ml;
     el.sizeBox.hidden = ml || el.autoSize.checked;
@@ -1029,8 +1112,8 @@
     el.swatches.querySelectorAll('.sw').forEach((b) => b.setAttribute('aria-pressed', String(st.presets.indexOf(b.dataset.c) >= 0)));
     const pick = st.colorMode === 'samples' && !st.tool && !ml;
     el.cv.className = [
-      st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' ? 'delmode' : pick ? 'pick' : st.z.s > 1 ? 'pan' : '',
-      (st.tool === 'area' || st.tool === 'del' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
+      st.tool === 'area' ? 'drawing' : st.tool === 'add' ? 'addmode' : st.tool === 'del' || st.tool === 'ukur' ? 'delmode' : pick ? 'pick' : st.z.s > 1 ? 'pan' : '',
+      (st.tool === 'area' || st.tool === 'del' || st.tool === 'ukur' || st.z.s > 1) ? 'lock' : ''      // jangan menggulir halaman saat menggambar atau menggeser foto
     ].join(' ').trim();
     const needColor = !ml && st.colorMode === 'preset' && !st.presets.length;
     el.hint.textContent = vid && !peta ? (st.vid.titik ? HINTS.vidPilih : HINTS.vid)
@@ -1080,6 +1163,10 @@
   function loadHist() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }
   function storeHist(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); return true; } catch (e) { return false; } }
 
+  // "1 inci 100, 2 inci 80", untuk catatan yang pipanya dibagi per ukuran (u: [[inci, jumlah], ...])
+  const rincian = (h) => (h.u || []).map(([i, n]) => PipaUkuran.tulis(i) + ' inci ' + n).join(', ');
+  const perUkuran = () => { const n = jumlahUkuran(); return campur() ? st.inci.map((i, k) => [i, n[k]]) : undefined; };
+
   function renderHist() {
     const a = loadHist();
     el.histList.innerHTML = '';
@@ -1088,7 +1175,7 @@
       const n = document.createElement('span'); n.className = 'n'; n.textContent = h.n;
       const t = document.createElement('span'); t.className = 't';
       // catatan lama masih menyimpan jenis pipanya (k); yang baru tidak lagi dibedakan
-      t.textContent = [h.k === 'bare' ? 'Polos' : h.k === 'coated' ? 'Berpelindung' : '', h.v ? 'Video' : '', h.note].filter(Boolean).join('. ');
+      t.textContent = [h.k === 'bare' ? 'Polos' : h.k === 'coated' ? 'Berpelindung' : '', h.v ? 'Video' : '', rincian(h), h.note].filter(Boolean).join('. ');
       const m = document.createElement('span'); m.className = 'm';
       m.textContent = new Date(h.t).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
       li.append(n, t, m); el.histList.appendChild(li);
@@ -1100,7 +1187,7 @@
     if (!st.counted) { showMsg('Hitung pipa dulu, lalu simpan hasilnya.'); return; }
     hideMsg();
     const a = loadHist();
-    a.push({ t: Date.now(), n: total(), note: el.note.value.trim(), v: st.vid ? 1 : 0 });
+    a.push({ t: Date.now(), n: total(), note: el.note.value.trim(), v: st.vid ? 1 : 0, u: perUkuran() });
     if (a.length > 200) a.shift();
     if (!storeHist(a)) showMsg('Riwayat tidak bisa disimpan di browser ini. Unduh gambar hasilnya sebagai catatan.');
     else { el.btnSave.textContent = 'Tersimpan'; setTimeout(() => { el.btnSave.textContent = 'Simpan hasil'; }, 1400); }
@@ -1110,9 +1197,9 @@
   el.btnCsv.addEventListener('click', () => {
     const q = (s) => '"' + String(s).replace(/"/g, '""') + '"';
     const jenis = (k) => k === 'bare' ? 'polos' : k === 'coated' ? 'berpelindung' : '';
-    const H = loadHist(), lama = H.some((h) => h.k);       // kolom jenis hanya bila masih ada catatan lama yang memilikinya
-    const rows = [['waktu', 'jumlah'].concat(lama ? 'jenis' : [], 'catatan').join(',')].concat(H.map((h) =>
-      [q(new Date(h.t).toISOString()), h.n].concat(lama ? jenis(h.k) : [], q(h.note || '')).join(',')));
+    const H = loadHist(), lama = H.some((h) => h.k), bagi = H.some((h) => h.u);       // kolom jenis dan ukuran hanya bila ada catatan yang memilikinya
+    const rows = [['waktu', 'jumlah'].concat(lama ? 'jenis' : [], bagi ? 'ukuran' : [], 'catatan').join(',')].concat(H.map((h) =>
+      [q(new Date(h.t).toISOString()), h.n].concat(lama ? jenis(h.k) : [], bagi ? q(rincian(h)) : [], q(h.note || '')).join(',')));
     download(new Blob(['\ufeff' + rows.join('\n')], { type: 'text/csv;charset=utf-8' }), 'riwayat-hitung-pipa.csv');
   });
   el.btnClear.addEventListener('click', () => {
@@ -1178,8 +1265,8 @@
     const FONT = 'Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif';
     const tmp = document.createElement('canvas').getContext('2d');
     tmp.font = '500 ' + fsT + 'px ' + FONT;
-    const note = el.note.value.trim();
-    const lines = note ? wrapText(tmp, note, w - pad * 2, 4) : [];
+    const note = el.note.value.trim(), satu = st.lihat != null, n = satu ? jumlahUkuran()[st.lihat] : total(), bagi = campur() ? rincian({ u: perUkuran() }) : '';
+    const lines = (bagi ? wrapText(tmp, satu ? 'Dari ' + total() + ' pipa: ' + bagi : bagi, w - pad * 2, 3) : []).concat(note ? wrapText(tmp, note, w - pad * 2, 4) : []);
     const lh = Math.round(fsT * 1.3);
     const band = pad + fsN + (lines.length ? Math.round(pad * 0.5) + lines.length * lh : 0) + Math.round(pad * 0.5) + fsD + pad;
 
@@ -1193,7 +1280,7 @@
     x.textBaseline = 'top';
     let y = y0 + pad;
     x.font = '700 ' + fsN + 'px ' + FONT; x.fillStyle = '#F5B800';
-    x.fillText(total() + ' pipa', pad, y);
+    x.fillText(n + ' pipa' + (satu ? ' ' + namaUkuran(st.lihat) : ''), pad, y);
     y += fsN;
     if (lines.length) {
       y += Math.round(pad * 0.5);
@@ -1205,7 +1292,7 @@
     x.font = '400 ' + fsD + 'px ' + FONT; x.fillStyle = '#A9AEB3';
     x.fillText(new Date().toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) + '  ·  ' + modeLabel(), pad, y);
 
-    const nama = 'hitung-pipa-' + total() + slug(note) + '-' + stamp();
+    const nama = 'hitung-pipa-' + n + (satu ? slug(namaUkuran(st.lihat)) : '') + slug(note) + '-' + stamp();
     if (st.vid) c.toBlob((bl) => download(bl, nama + '.png'), 'image/png');
     else c.toBlob((bl) => download(bl, nama + '.jpg'), 'image/jpeg', 0.92);       // foto besar: JPG supaya ringan dikirim
   });

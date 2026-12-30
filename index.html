@@ -51,12 +51,14 @@
     </section>
 
     <section id="panel" class="panel" hidden>
+      <div id="ukuranBar" class="ukuran" role="group" aria-label="Pipa yang ditampilkan" hidden></div>
       <p id="mlStatus" class="mlstatus" aria-live="polite" hidden></p>
 
       <div class="tools" role="group" aria-label="Alat di atas foto">
         <button type="button" class="tool" data-tool="area">Batasi area</button>
         <button type="button" class="tool" data-tool="add">Tambah pipa</button>
         <button type="button" class="tool" data-tool="del">Hapus pipa</button>
+        <button type="button" class="tool" data-tool="ukur" id="btnUkur" hidden>Ubah ukuran</button>
         <button type="button" class="tool" id="btnMask" aria-pressed="false">Lihat warna</button>
         <button type="button" class="tool lebar" id="btnBanding" aria-pressed="false" hidden>Sebelum / sesudah</button>
       </div>
@@ -68,6 +70,12 @@
         </div>
       </div>
 
+      <div id="ukuranTuju" class="ukuran" role="group" aria-label="Ukuran yang benar" hidden></div>
+
+      <div id="ukuranBox" class="save">
+        <label for="inci" class="cap">Ukuran pipa kalau campur (inci)</label>
+        <input id="inci" type="text" placeholder="Contoh: 1, 2, 3, 4" maxlength="80" autocomplete="off" enterkeyhint="done">
+      </div>
       <button type="button" id="btnRun" class="btn primary wide">Hitung pipa</button>
       <button type="button" id="btnBatal" class="btn" hidden>Batalkan</button>
       <p id="msg" class="msg" role="status" aria-live="polite" hidden></p>
@@ -192,6 +200,7 @@
   <script src="peta.js"></script>
   <script src="putar.js"></script>
   <script src="video.js"></script>
+  <script src="ukuran.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

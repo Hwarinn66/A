@@ -9,6 +9,7 @@ Situs statis untuk menghitung ujung pipa dari foto. Seluruh perhitungan berjalan
 | `index.html`, `style.css` | Halaman dan tampilan |
 | `app.js` | Antarmuka: foto, batasi area, tambah/hapus pipa, riwayat |
 | `ml.js` | Deteksi semua pipa (berpelindung, polos, atau campuran) dengan model machine learning, dijalankan di GPU atau CPU HP |
+| `ukuran.js` | Membagi pipa campuran menurut ukuran (inci) yang ditulis pengguna |
 | `detector.js` | Cara cadangan: mencari pipa berpelindung dari warnanya (JavaScript murni, tanpa library) |
 | `video.js`, `peta.js` | Hitung dari video: mengambil frame, menyusun peta tumpukan, memberi nomor tiap pipa |
 | `putar.js` | Memutar video dengan kotak bernomor dan menyimpannya jadi MP4 |
@@ -43,6 +44,18 @@ Berkas `vendor/ort/ort-wasm-simd-threaded.asyncify.wasm` berukuran sekitar 24 MB
 4. Periksa lingkaran di foto. Tiap pipa diberi nomor, dibaca per baris dari kiri atas, dan nomor terbesarnya sama dengan jumlah pipa. Nomor pipa yang kecil muncul setelah foto diperbesar. Tombol **Sebelum / sesudah** membelah foto dengan garis yang bisa digeser: kiri foto asli, kanan hasil hitungan, untuk memeriksa apakah sebuah lingkaran memang pipa. Foto bisa diperbesar dengan cubitan dua jari atau tombol **+**. Saat diperbesar, seret satu jari untuk menggeser foto.
 5. Perbaiki hasilnya dengan **Tambah pipa** dan **Hapus pipa** (salah hapus bisa dikembalikan dengan **Urungkan**), lalu **Simpan hasil** atau **Unduh gambar**. Nomornya menyesuaikan sendiri. Gambar yang diunduh memakai resolusi foto asli (paling besar 12 megapiksel) supaya semua nomor terbaca. Pipa yang ditambah mengikuti ukuran pipa terdekat.
    Di mode **Hapus pipa**, ketuk untuk menghapus satu pipa, atau seret jari melingkari banyak pipa sekaligus, misalnya tumpukan di belakang yang ikut terhitung. Yang akan terhapus menjadi merah dulu. Saat foto diperbesar, geser dengan dua jari.
+
+## Pipa campuran: jumlah per ukuran
+
+Kalau di satu foto ada beberapa ukuran pipa, tulis semua ukurannya di kolom **Ukuran pipa kalau campur (inci)** sebelum menghitung, misalnya `1, 2, 3, 4` atau `3/4, 1 1/2, 3`. Setelah selesai, di bawah foto muncul tombol **Semua** dan satu tombol untuk tiap ukuran beserta jumlahnya. Ketuk salah satunya untuk menampilkan lingkaran dan nomor ukuran itu saja; gambar yang diunduh mengikuti pilihan tersebut. Kolom yang kosong berarti pipanya tidak dibagi. Tulisan ukurannya boleh diganti setelah menghitung, pembagiannya langsung menyesuaikan tanpa menghitung ulang.
+
+Cara membaginya: foto tidak menunjukkan ukuran sebenarnya, jadi yang dipakai perbandingan antar pipa. Yang paling kecil dianggap ukuran terkecil, yang paling besar ukuran terbesar, dan di antaranya dicocokkan dengan perbandingan garis tengah luar pipa baja (pipa 4 inci sekitar 1,9 kali pipa 2 inci). Foto miring, yang membuat pipa jauh tampak lebih kecil, dikoreksi dari perubahan ukuran pipa yang bersebelahan.
+
+Pembagian yang salah dibetulkan dengan **Ubah ukuran**: pilih ukuran yang benar, lalu ketuk pipanya atau lingkari beberapa sekaligus. Yang perlu diperhatikan:
+
+- Tulis semua ukuran yang ada di foto. Satu ukuran yang tidak ditulis membuat pipanya masuk ke ukuran lain.
+- Ukuran yang berdekatan (misalnya 2 dan 2½ inci) dan foto yang sangat miring paling sering tertukar. Kalau banyak pipa meragukan muncul pesan untuk memeriksa warnanya, tapi pesan itu tidak menangkap semua kesalahan.
+- Fitur ini hanya untuk foto, belum untuk video.
 
 ## Cara cadangan: Warna pelindung
 
