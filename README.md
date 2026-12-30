@@ -54,6 +54,8 @@ Cara membaginya: garis tengah tiap pipa diukur di foto, lalu dikelompokkan seban
 Pembagian yang salah dibetulkan dengan **Ubah ukuran**: pilih ukuran yang benar, lalu ketuk pipanya atau lingkari beberapa sekaligus. Yang perlu diperhatikan:
 
 - Tulis semua ukuran yang ada di foto. Ukuran yang tidak ditulis akan bercampur dengan ukuran terdekatnya. Kalau di foto kelihatan lebih banyak ukuran daripada yang ditulis, muncul pesan berisi perkiraan jumlah ukurannya.
+- Tulisan yang terlalu banyak juga diperiksa. Kalau pipanya kelihatan sama besar semua, pipanya tidak dibagi dan muncul pesan untuk menulis satu ukuran saja. Ukuran yang tidak kelihatan di foto diisi 0. Aplikasi tidak bisa mengetahui ukuran sebenarnya dari foto, jadi yang diperiksa hanya banyaknya ukuran.
+- Kalau ukurannya terlalu sulit dibedakan, biasanya karena foto miring, pipanya juga tidak dibagi.
 - Ukuran yang berdekatan (misalnya 2 dan 2½ inci) dan foto yang sangat miring paling sering tertukar. Kalau banyak pipa meragukan muncul pesan untuk memeriksa warnanya, tapi pesan itu tidak menangkap semua kesalahan.
 - Fitur ini hanya untuk foto, belum untuk video.
 

@@ -49,7 +49,7 @@
     showMask: false, maskCanvas: null, busy: false,
     undo: [], z: { s: 1, tx: 0, ty: 0 },
     banding: false, garis: 0.5,   // sebelum / sesudah: foto dibelah di garis (0..1 dari lebar bingkai)
-    inci: [], lihat: null, tuju: 0, bagian: 0,   // pipa campuran: ukuran yang ditulis, ukuran yang ditampilkan (null = semua), tujuan Ubah ukuran, penanda perubahan
+    inci: [], tulis: '', lihat: null, tuju: 0, bagian: 0,   // pipa campuran: ukuran yang ditulis, ukuran yang ditampilkan (null = semua), tujuan Ubah ukuran, penanda perubahan
     noKecil: 0,                   // banyaknya nomor yang belum ditampilkan karena terlalu kecil di layar
     vid: null                     // hitung dari video: { v, R (hasil), titik, batal }
   };
@@ -111,7 +111,7 @@
 
   function resetResults(full) {
     st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = []; st.banding = false; st.lihat = null;
-    if (full) { st.inci = []; el.inci.value = ''; st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
+    if (full) { st.inci = []; st.tulis = ''; el.inci.value = ''; st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
     updateTally();
   }
 
@@ -120,7 +120,7 @@
   /* Pipa campuran: tiap pipa punya u = urutan ukurannya di st.inci. Warna lingkaran mengikuti ukuran itu.
      Merah tidak dipakai karena berarti akan dihapus. */
   const WARNA = ['#2BE37A', '#FFB020', '#45A6FF', '#FF6AD5', '#F7F052', '#22E0E0', '#B69CFF', '#FFFFFF'];
-  const campur = () => st.inci.length > 1 && !st.vid && usesML();
+  const campur = () => st.inci.length > 0 && !st.vid && usesML();
   const tampak = (c) => st.lihat == null || c.u === st.lihat;
   const warnaPipa = (c, biasa) => campur() && c.u != null ? WARNA[c.u % WARNA.length] : biasa;
 
@@ -517,25 +517,32 @@
 
   // dipanggil setelah menghitung, dan setiap kali tulisan ukurannya diganti (tanpa menghitung ulang)
   function bagiUkuran() {
-    st.inci = PipaUkuran.baca(el.inci.value); st.lihat = null; st.tuju = 0; st.bagian++;
+    st.inci = PipaUkuran.baca(el.inci.value); st.tulis = st.inci.join(); st.lihat = null; st.tuju = 0; st.bagian++;
     if (st.tool === 'ukur') st.tool = null;
     st.undo = st.undo.filter((u) => u.t !== 'ukur');
     if (!campur() || !total()) return;
     const semua = st.auto.concat(st.added), utuh = semua.filter((c) => !c.tepi), pakai = utuh.length ? utuh : semua;
     const h = PipaUkuran.bagi(pakai.map((c) => ({ x: c.x, y: c.y, d: c.d || 2 * c.r })), st.inci);
+    const K = st.inci.length, info = 'Di foto ini kelihatan ' + (h.terlihat > 3 ? 'sekitar ' : '') + h.terlihat + ' ukuran pipa';
+    if (h.satu) {                                  // tidak bisa dibagi: lebih baik apa adanya daripada pembagian asal
+      st.inci = [];
+      showMsg(h.satu === 'sama' ? 'Pipa di foto ini kelihatan satu ukuran semua, jadi tidak dibagi. Tulis satu ukuran itu saja.' : 'Ukuran pipa di foto ini sulit dibedakan, jadi tidak dibagi. Coba foto lurus dari depan.');
+      return;
+    }
     pakai.forEach((c, i) => { c.u = h.ukuran[i]; });
     // pipa yang tinggal sepotong di tepi foto mengikuti ukuran pipa di sebelahnya
     if (utuh.length) semua.filter((c) => c.tepi).forEach((c) => {
       const L = utuh.map((q) => [Math.hypot(q.x - c.x, q.y - c.y) - q.r, q.u, q.d]).filter((q) => q[2] > 0.85 * c.d).sort((a, b) => a[0] - b[0]).slice(0, 3).map((q) => q[1]);
       c.u = !L.length ? st.inci.length - 1 : L.length === 3 && L[1] === L[2] ? L[1] : L[0];
     });
-    if (h.terlihat > st.inci.length) showMsg('Di foto ini kelihatan sekitar ' + h.terlihat + ' ukuran pipa, tapi yang ditulis baru ' + st.inci.length + '. Tulis semua ukurannya supaya isi tiap ukuran benar-benar sama besar.');
+    if (h.terlihat > K) showMsg(info + ', tapi yang ditulis baru ' + K + '. Tulis semua ukurannya supaya isi tiap ukuran benar-benar sama besar.');
+    else if (h.terlihat < K && semua.length >= 15) showMsg(info + ', padahal yang ditulis ' + K + '. Tulis ' + h.terlihat + ' ukuran itu saja supaya namanya tidak tertukar.');
     else if (h.ragu > 0.08) showMsg('Beberapa pipa sulit dibedakan ukurannya di foto ini. Periksa warnanya, lalu betulkan dengan Ubah ukuran.');
   }
   let jedaInci = 0;
   function inciBerubah() {
     clearTimeout(jedaInci);
-    if (!st.counted || st.busy || st.vid || !usesML() || PipaUkuran.baca(el.inci.value).join() === st.inci.join()) return;
+    if (!st.counted || st.busy || st.vid || !usesML() || PipaUkuran.baca(el.inci.value).join() === st.tulis) return;
     hideMsg(); bagiUkuran(); updateTally(); refreshUI(); render();
   }
   el.inci.addEventListener('input', () => { clearTimeout(jedaInci); jedaInci = setTimeout(inciBerubah, 700); });
@@ -551,9 +558,9 @@
   }
   function tampilkanUkuran() {
     const ada = campur() && st.counted && total() > 0, n = ada ? jumlahUkuran() : [];
-    el.ukuranBar.hidden = el.btnUkur.hidden = !ada; el.ukuranTuju.hidden = !ada || st.tool !== 'ukur';
+    el.ukuranBar.hidden = !ada; el.btnUkur.hidden = !ada || n.length < 2; el.ukuranTuju.hidden = !ada || st.tool !== 'ukur';
     el.ukuranBar.replaceChildren(...(!ada ? [] : [null, ...n.keys()].map((k) => tombolUkuran(k, k == null ? total() : n[k], st.lihat === k, () => {
-      st.lihat = st.lihat === k ? null : k; if (st.tuju === st.lihat) st.tuju = (st.tuju + 1) % st.inci.length;
+      st.lihat = st.lihat === k ? null : k; if (st.inci.length > 1 && st.tuju === st.lihat) st.tuju = (st.tuju + 1) % st.inci.length;
       refreshUI(); render(); el.ukuranBar.children[k == null ? 0 : k + 1].focus({ preventScroll: true });
     }))));
     el.ukuranTuju.replaceChildren(...(el.ukuranTuju.hidden ? [] : [...n.keys()].map((k) => tombolUkuran(k, null, st.tuju === k, () => {
@@ -1096,7 +1103,7 @@
     el.toolsBox.hidden = vid && !peta;
     el.methodBox.hidden = vid;
     el.colorBox.hidden = ml;
-    el.ukuranBox.hidden = vid || !ml; if (st.tool === 'ukur' && !campur()) st.tool = null;
+    el.ukuranBox.hidden = vid || !ml; if (st.tool === 'ukur' && !(campur() && st.inci.length > 1)) st.tool = null;
     tampilkanUkuran();
     el.btnMask.hidden = ml;
     el.autoSizeRow.hidden = ml;
