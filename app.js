@@ -21,7 +21,7 @@
     tally: $('#tally'), hintRow: $('#hintRow'), vidBox: $('#vidBox'), vidOpen: $('#vidOpen'), vidWrap: $('#vidWrap'), vidEl: $('#vidEl'), vidCv: $('#vidCv'), vidN: $('#vidN'),
     btnMp4: $('#btnMp4'), vidMsg: $('#vidMsg'), vidProses: $('#vidProses'), vidMaju: $('#vidMaju'), vidStop: $('#vidStop'),
     tilesRow: $('#tilesRow'), resRow: $('#resRow'),
-    ukuranBar: $('#ukuranBar'), ukuranTuju: $('#ukuranTuju'), ukuranBox: $('#ukuranBox'), inci: $('#inci'), btnUkur: $('#btnUkur')
+    ukuranBar: $('#ukuranBar'), ukuranTuju: $('#ukuranTuju'), btnHapusTampil: $('#btnHapusTampil'), ukuranBox: $('#ukuranBox'), inci: $('#inci'), btnUkur: $('#btnUkur')
   };
 
   const COLOR_KEY = 'hitung-pipa-warna';
@@ -49,7 +49,7 @@
     showMask: false, maskCanvas: null, busy: false,
     undo: [], z: { s: 1, tx: 0, ty: 0 },
     banding: false, garis: 0.5,   // sebelum / sesudah: foto dibelah di garis (0..1 dari lebar bingkai)
-    inci: [], tulis: '', lihat: null, tuju: 0, bagian: 0,   // pipa campuran: ukuran yang ditulis, ukuran yang ditampilkan (null = semua), tujuan Ubah ukuran, penanda perubahan
+    inci: [], warna: 0, tulis: '', lihat: null, tuju: 0, bagian: 0,   // pipa campuran: ukuran yang ditulis, ukuran yang ditampilkan (null = semua), tujuan Ubah ukuran, penanda perubahan
     noKecil: 0,                   // banyaknya nomor yang belum ditampilkan karena terlalu kecil di layar
     vid: null                     // hitung dari video: { v, R (hasil), titik, batal }
   };
@@ -111,18 +111,20 @@
 
   function resetResults(full) {
     st.auto = []; st.removed = new Set(); st.added = []; st.radius = null; st.counted = false; st.undo = []; st.banding = false; st.lihat = null;
-    if (full) { st.inci = []; st.tulis = ''; el.inci.value = ''; st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
+    if (full) { st.inci = []; st.warna = 0; st.tulis = ''; el.inci.value = ''; st.recountOnColor = false; st.samples = []; st.roi = null; st.showMask = false; el.btnMask.setAttribute('aria-pressed', 'false'); }
     updateTally();
   }
 
   /* ---------- gambar ---------- */
 
-  /* Pipa campuran: tiap pipa punya u = urutan ukurannya di st.inci. Warna lingkaran mengikuti ukuran itu.
+  /* Pipa campuran: tiap pipa punya u = urutan ukurannya di st.inci. Kalau pengguna tidak menulis ukuran, pipanya dikelompokkan
+     sendiri menurut besarnya hanya untuk membedakan warna; st.warna = banyak kelompoknya. Warna lingkaran mengikuti ukuran itu.
      Merah tidak dipakai karena berarti akan dihapus. */
   const WARNA = ['#2BE37A', '#FFB020', '#45A6FF', '#FF6AD5', '#F7F052', '#22E0E0', '#B69CFF', '#FFFFFF'];
   const campur = () => st.inci.length > 0 && !st.vid && usesML();
   const tampak = (c) => st.lihat == null || c.u === st.lihat;
-  const warnaPipa = (c, biasa) => campur() && c.u != null ? WARNA[c.u % WARNA.length] : biasa;
+  const warnaUkuran = (k) => !st.warna && k === st.inci.length ? '#D5DADE' : WARNA[k % WARNA.length];      // abu-abu = Lainnya: besarnya tidak cocok dengan yang ditulis
+  const warnaPipa = (c, biasa) => (campur() || (st.warna > 1 && !st.vid && usesML())) && c.u != null ? warnaUkuran(c.u) : biasa;
 
   function lukisFoto() {
     const ctx = el.cv.getContext('2d');
@@ -512,30 +514,36 @@
   /* ---------- pipa campuran: dibagi menurut ukuran yang ditulis pengguna ---------- */
 
   const sisaPipa = () => st.auto.filter((c, i) => !st.removed.has(i)).concat(st.added);
-  const namaUkuran = (k) => PipaUkuran.tulis(st.inci[k]) + ' inci';
-  function jumlahUkuran() { const n = st.inci.map(() => 0); if (campur()) sisaPipa().forEach((c) => { n[c.u]++; }); return n; }
+  const namaUkuran = (k) => k === st.inci.length ? 'Lainnya' : PipaUkuran.tulis(st.inci[k]) + ' inci';
+  // urutannya sama dengan st.inci, ditambah satu untuk Lainnya kalau ada isinya
+  function jumlahUkuran() { const n = st.inci.map(() => 0); if (campur()) sisaPipa().forEach((c) => { n[c.u] = (n[c.u] || 0) + 1; }); return n; }
 
   // dipanggil setelah menghitung, dan setiap kali tulisan ukurannya diganti (tanpa menghitung ulang)
   function bagiUkuran() {
-    st.inci = PipaUkuran.baca(el.inci.value); st.tulis = st.inci.join(); st.lihat = null; st.tuju = 0; st.bagian++;
+    st.inci = PipaUkuran.baca(el.inci.value); st.warna = 0; st.tulis = st.inci.join(); st.lihat = null; st.tuju = 0; st.bagian++;
     if (st.tool === 'ukur') st.tool = null;
     st.undo = st.undo.filter((u) => u.t !== 'ukur');
-    if (!campur() || !total()) return;
+    if (st.vid || !usesML() || !total()) return;
     const semua = st.auto.concat(st.added), utuh = semua.filter((c) => !c.tepi), pakai = utuh.length ? utuh : semua;
     const h = PipaUkuran.bagi(pakai.map((c) => ({ x: c.x, y: c.y, d: c.d || 2 * c.r })), st.inci);
     const K = st.inci.length, info = 'Di foto ini kelihatan ' + (h.terlihat > 3 ? 'sekitar ' : '') + h.terlihat + ' ukuran pipa';
+    if (!K && h.terlihat < 2) return;
+    if (!K) st.warna = h.terlihat;
     if (h.satu) {                                  // tidak bisa dibagi: lebih baik apa adanya daripada pembagian asal
       st.inci = [];
       showMsg(h.satu === 'sama' ? 'Pipa di foto ini kelihatan satu ukuran semua, jadi tidak dibagi. Tulis satu ukuran itu saja.' : 'Ukuran pipa di foto ini sulit dibedakan, jadi tidak dibagi. Coba foto lurus dari depan.');
       return;
     }
-    pakai.forEach((c, i) => { c.u = h.ukuran[i]; });
+    pakai.forEach((c, i) => { c.u = h.ukuran[i] < 0 ? K : h.ukuran[i]; });
     // pipa yang tinggal sepotong di tepi foto mengikuti ukuran pipa di sebelahnya
     if (utuh.length) semua.filter((c) => c.tepi).forEach((c) => {
       const L = utuh.map((q) => [Math.hypot(q.x - c.x, q.y - c.y) - q.r, q.u, q.d]).filter((q) => q[2] > 0.85 * c.d).sort((a, b) => a[0] - b[0]).slice(0, 3).map((q) => q[1]);
-      c.u = !L.length ? st.inci.length - 1 : L.length === 3 && L[1] === L[2] ? L[1] : L[0];
+      c.u = !L.length ? Math.max(K, st.warna) - 1 : L.length === 3 && L[1] === L[2] ? L[1] : L[0];
     });
-    if (h.terlihat > K) showMsg(info + ', tapi yang ditulis baru ' + K + '. Tulis semua ukurannya supaya isi tiap ukuran benar-benar sama besar.');
+    if (!K) return;
+    const lain = jumlahUkuran()[K];
+    if (lain) showMsg('Ada ' + lain + ' pipa yang besarnya tidak cocok dengan ukuran yang ditulis, jadi masuk Lainnya. Kalau itu tumpukan di belakang, ketuk Lainnya lalu hapus. Kalau bukan, tulis juga ukurannya.');
+    else if (h.terlihat > K) showMsg(info + ', tapi yang ditulis baru ' + K + '. Tulis semua ukurannya supaya isi tiap ukuran benar-benar sama besar.');
     else if (h.terlihat < K && semua.length >= 15) showMsg(info + ', padahal yang ditulis ' + K + '. Tulis ' + h.terlihat + ' ukuran itu saja supaya namanya tidak tertukar.');
     else if (h.ragu > 0.08) showMsg('Beberapa pipa sulit dibedakan ukurannya di foto ini. Periksa warnanya, lalu betulkan dengan Ubah ukuran.');
   }
@@ -551,19 +559,21 @@
 
   function tombolUkuran(k, n, ditekan, klik) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'uk'; b.setAttribute('aria-pressed', String(ditekan));
-    if (k != null) { const i = document.createElement('i'); i.style.background = WARNA[k % WARNA.length]; b.append(i); }
+    if (k != null) { const i = document.createElement('i'); i.style.background = warnaUkuran(k); b.append(i); }
     const s = document.createElement('span'); s.textContent = k == null ? 'Semua' : namaUkuran(k); b.append(s);
     if (n != null) { const j = document.createElement('b'); j.textContent = String(n); b.append(j); }
     b.addEventListener('click', klik); return b;
   }
   function tampilkanUkuran() {
     const ada = campur() && st.counted && total() > 0, n = ada ? jumlahUkuran() : [];
+    el.btnHapusTampil.hidden = !ada || st.lihat == null || !n[st.lihat] || !(st.lihat === st.inci.length || st.tool === 'del');
+    if (!el.btnHapusTampil.hidden) el.btnHapusTampil.textContent = 'Hapus ' + n[st.lihat] + ' pipa ini';
     el.ukuranBar.hidden = !ada; el.btnUkur.hidden = !ada || n.length < 2; el.ukuranTuju.hidden = !ada || st.tool !== 'ukur';
     el.ukuranBar.replaceChildren(...(!ada ? [] : [null, ...n.keys()].map((k) => tombolUkuran(k, k == null ? total() : n[k], st.lihat === k, () => {
       st.lihat = st.lihat === k ? null : k; if (st.inci.length > 1 && st.tuju === st.lihat) st.tuju = (st.tuju + 1) % st.inci.length;
       refreshUI(); render(); el.ukuranBar.children[k == null ? 0 : k + 1].focus({ preventScroll: true });
     }))));
-    el.ukuranTuju.replaceChildren(...(el.ukuranTuju.hidden ? [] : [...n.keys()].map((k) => tombolUkuran(k, null, st.tuju === k, () => {
+    el.ukuranTuju.replaceChildren(...(el.ukuranTuju.hidden ? [] : [...st.inci.keys()].map((k) => tombolUkuran(k, null, st.tuju === k, () => {
       st.tuju = k; refreshUI(); el.ukuranTuju.children[k].focus({ preventScroll: true });
     }))));
   }
@@ -1014,14 +1024,22 @@
     if (!batal) pilihLaso();
     const { auto, added } = laso; laso = null;
     if (!batal && st.tool === 'ukur') ubahUkuran([...auto].map((i) => st.auto[i]).concat([...added].map((i) => st.added[i])));
-    else if (!batal && auto.size + added.size) {
-      const lepas = [...added].map((i) => ({ i, c: st.added[i] }));
-      auto.forEach((i) => st.removed.add(i)); st.added = st.added.filter((c, i) => !added.has(i));
-      st.undo.push({ t: 'delBanyak', auto: [...auto], added: lepas });
-      updateTally(); refreshUI();
-    }
+    else if (!batal) hapusBanyak(auto, added);
     render();
   }
+  function hapusBanyak(auto, added) {
+    if (!(auto.size + added.size)) return;
+    const lepas = [...added].map((i) => ({ i, c: st.added[i] }));
+    auto.forEach((i) => st.removed.add(i)); st.added = st.added.filter((c, i) => !added.has(i));
+    st.undo.push({ t: 'delBanyak', auto: [...auto], added: lepas });
+    updateTally(); refreshUI();
+  }
+  // semua pipa dari ukuran yang sedang ditampilkan, misalnya tumpukan di belakang yang masuk Lainnya
+  el.btnHapusTampil.addEventListener('click', () => {
+    const auto = new Set(), added = new Set();
+    st.auto.forEach((c, i) => { if (!st.removed.has(i) && tampak(c)) auto.add(i); }); st.added.forEach((c, i) => { if (tampak(c)) added.add(i); });
+    st.lihat = null; hideMsg(); hapusBanyak(auto, added); render();
+  });
 
   el.btnUndo.addEventListener('click', () => {
     const u = st.undo.pop(); if (!u) return;
@@ -1103,7 +1121,8 @@
     el.toolsBox.hidden = vid && !peta;
     el.methodBox.hidden = vid;
     el.colorBox.hidden = ml;
-    el.ukuranBox.hidden = vid || !ml; if (st.tool === 'ukur' && !(campur() && st.inci.length > 1)) st.tool = null;
+    el.ukuranBox.hidden = vid || !ml; if (campur() && st.lihat === st.inci.length && !jumlahUkuran()[st.lihat]) st.lihat = null;
+    if (st.tool === 'ukur' && !(campur() && jumlahUkuran().length > 1)) st.tool = null;
     tampilkanUkuran();
     el.btnMask.hidden = ml;
     el.autoSizeRow.hidden = ml;
@@ -1172,8 +1191,8 @@
   function storeHist(a) { try { localStorage.setItem(KEY, JSON.stringify(a)); return true; } catch (e) { return false; } }
 
   // "1 inci 100, 2 inci 80", untuk catatan yang pipanya dibagi per ukuran (u: [[inci, jumlah], ...])
-  const rincian = (h) => (h.u || []).map(([i, n]) => PipaUkuran.tulis(i) + ' inci ' + n).join(', ');
-  const perUkuran = () => { const n = jumlahUkuran(); return campur() ? st.inci.map((i, k) => [i, n[k]]) : undefined; };
+  const rincian = (h) => (h.u || []).map(([i, n]) => (i ? PipaUkuran.tulis(i) + ' inci ' : 'lainnya ') + n).join(', ');
+  const perUkuran = () => { const n = jumlahUkuran(); return campur() ? n.map((j, k) => [st.inci[k] || 0, j]) : undefined; };
 
   function renderHist() {
     const a = loadHist();
@@ -1273,8 +1292,8 @@
     const FONT = 'Bahnschrift, "DIN Alternate", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif';
     const tmp = document.createElement('canvas').getContext('2d');
     tmp.font = '500 ' + fsT + 'px ' + FONT;
-    const note = el.note.value.trim(), satu = st.lihat != null, n = satu ? jumlahUkuran()[st.lihat] : total(), bagi = campur() ? rincian({ u: perUkuran() }) : '';
-    const lines = (bagi ? wrapText(tmp, satu ? 'Dari ' + total() + ' pipa: ' + bagi : bagi, w - pad * 2, 3) : []).concat(note ? wrapText(tmp, note, w - pad * 2, 4) : []);
+    const note = el.note.value.trim(), satu = st.lihat != null, n = satu ? jumlahUkuran()[st.lihat] : total(), bagi = rincian({ u: perUkuran() });
+    const lines = (bagi || satu ? wrapText(tmp, (satu ? 'Dari ' + total() + ' pipa' + (bagi ? ': ' : '') : '') + bagi, w - pad * 2, 3) : []).concat(note ? wrapText(tmp, note, w - pad * 2, 4) : []);
     const lh = Math.round(fsT * 1.3);
     const band = pad + fsN + (lines.length ? Math.round(pad * 0.5) + lines.length * lh : 0) + Math.round(pad * 0.5) + fsD + pad;
 
@@ -1288,7 +1307,7 @@
     x.textBaseline = 'top';
     let y = y0 + pad;
     x.font = '700 ' + fsN + 'px ' + FONT; x.fillStyle = '#F5B800';
-    x.fillText(n + ' pipa' + (satu ? ' ' + namaUkuran(st.lihat) : ''), pad, y);
+    x.fillText(n + ' pipa' + (satu ? ' ' + namaUkuran(st.lihat).toLowerCase() : ''), pad, y);
     y += fsN;
     if (lines.length) {
       y += Math.round(pad * 0.5);

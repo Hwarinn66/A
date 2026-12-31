@@ -105,6 +105,7 @@
   /* Mencocokkan K kelompok ke ukuran pipa. Yang dicari: garis tengah tiap kelompok (bebas, asal berurutan dari kecil ke besar)
      dan kemiringan foto, yang hanya boleh bergeser sedikit dari yang terukur pada pipa sebelah-menyebelah.
      harap = selisih log antar ukuran menurut daftar pipa, hanya penimbang kalau fotonya sendiri tidak jelas. */
+  const BEDA = 0.45;                               // selisih log yang jelas bukan satu ukuran lagi (sekitar 1,6 kali)
   const PATUH = 3;                                 // seberapa kuat perbandingan di daftar pipa dipegang, dibanding ukuran yang terukur di foto
   function cocokkan(Q, M, awal, harap, kali) {
     const n = Q.length, K = awal.length, R = new Float64Array(n * K) ; let m = awal.slice(), b = M.b, c = M.c, sg = 0.08, nilai = -Infinity;
@@ -175,7 +176,7 @@
     const kurang = ({ m, w, sg }) => {
       const [kali, sedikit, beda] = !miring ? [3.2, sedikitnya, 0.3] : sg > 0.045 ? [4, 0.12, 0.4] : [4, sedikitnya, 0.3]; let i = -1, p = 1;
       for (let k = 1; k < m.length; k++) {
-        const isi = Math.min(w[k], w[k - 1]) * n, q = isi < min ? 0 : (m[k] - m[k - 1]) / Math.max(rapat, kali * sg, isi < sedikit * n ? beda : 0); if (q < p) { p = q; i = k - 1; }
+        const isi = Math.min(w[k], w[k - 1]) * n, jauh = m[k] - m[k - 1], q = isi < (jauh > 0.5 ? 3 : min) ? 0 : jauh / Math.max(rapat, kali * sg, isi < sedikit * n ? beda : 0); if (q < p) { p = q; i = k - 1; }
       }
       return i;
     };
@@ -209,17 +210,17 @@
 
   /* P: [{ x, y, d }] dengan d garis tengah di foto; inci: ukuran terurut dari kecil. Hasil: ukuran = indeks ukuran tiap pipa,
      ragu = bagian pipa (0..1) yang pembagiannya tidak meyakinkan, terlihat = banyaknya ukuran yang tampak di foto,
-     satu = pipanya tidak bisa dibagi: 'sama' (kelihatan sama besar semua) atau 'kabur' (ukurannya terlalu bervariasi untuk dibedakan). */
+     -1 di ukuran = besarnya tidak cocok dengan satu pun yang ditulis, misalnya pipa kecil di tumpukan belakang,
+     satu = pipanya tidak bisa dibagi (inci kosong berarti dikelompokkan sendiri menurut yang tampak, dari kecil ke besar): 'sama' (kelihatan sama besar semua) atau 'kabur' (ukurannya terlalu bervariasi untuk dibedakan). */
   function bagi(P, inci) {
     const n = P.length, K = inci.length, L = inci.map((i) => Math.log(luar(i)));
     if (!n) return { ukuran: [], ragu: 0, terlihat: 0 };
     const X = P.map((p) => p.x), Y = P.map((p) => p.y), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), S = Math.max(x1 - x0, y1 - y0, 1) / 2;
     const Q = P.map((p) => ({ u: (p.x - (x0 + x1) / 2) / S, v: (p.y - (y0 + y1) / 2) / S, d: p.d, l: Math.log(p.d), k: p.d / 2 / S })), M = n < 15 ? { b: 0, c: 0, galat: 0.01 } : rapikan(Q, kemiringan(Q));      // pipa sedikit: kemiringan tidak bisa diukur
     const harap = (A) => A.slice(1).map((v, k) => L[v] - L[A[k]]), semua = inci.map((_, k) => k), koreksi = (h) => Q.map((q) => q.l - Math.log(Math.max(1e-6, 1 + h.b * q.u + h.c * q.v)));
-    const z = koreksi(M), rapat = Math.max(0.09, 0.55 * Math.min(0.25, ...harap(semua))), miring = Math.hypot(M.b, M.c) > 0.35, macam = (s) => macamUkuran(z, Math.min(12, K + 6), rapat, miring, s);
-    let T = macam(0.05); const T2 = macam(0.025); if (T2.m.length === K || T.m.length > K) T = T2;      // kelompok kecil dipercaya kalau jumlahnya jadi pas dengan yang ditulis
+    const z = koreksi(M), rapat = Math.max(0.09, 0.55 * Math.min(0.25, ...harap(semua))), miring = Math.hypot(M.b, M.c) > 0.35, macam = (s) => macamUkuran(z, K ? Math.min(12, K + 6) : 10, rapat, miring, s);
+    let T = macam(0.05); const T2 = macam(0.025); if (T2.m.length === K || T.m.length > Math.max(1, K)) T = T2;      // kelompok kecil dipercaya kalau jumlahnya jadi pas dengan yang ditulis
     const m = T.m.length;
-    if (K < 2) return { ukuran: P.map(() => 0), ragu: 0, terlihat: m };
     // tiap pipa masuk ke kelompok yang garis tengahnya paling dekat; pilih = nama ukuran tiap kelompok
     const bagikan = (h, pilih) => {
       let ragu = 0; const ukuran = koreksi(h).map((v) => {
@@ -230,7 +231,23 @@
       return { ukuran, ragu: ragu / n, terlihat: m };
     };
     const tidak = (satu) => ({ ukuran: P.map(() => 0), ragu: 1, terlihat: m, satu });
-    if (n < 15 || m > K) return bagikan(terbaik(Q, M, harap(semua)), semua);
+    if (!K) return { ukuran: z.map((v) => { const e = T.m.map((q) => Math.abs(v - q)); return e.indexOf(Math.min(...e)); }), ragu: 0, terlihat: m };
+    if (n < 15) return K < 2 ? { ukuran: P.map(() => 0), ragu: 0, terlihat: m } : bagikan(terbaik(Q, M, harap(semua)), semua);
+    if (m > K) {
+      // Ukuran yang tampak lebih banyak daripada yang ditulis: yang berdekatan digabung, tapi pipa yang besarnya jelas berbeda tidak.
+      const G = T.m.map((v, k) => [k]), lebar = (a, b) => T.m[b[b.length - 1]] - T.m[a[0]];
+      while (G.length > K) { let i = 0; for (let k = 1; k < G.length - 1; k++) if (lebar(G[k], G[k + 1]) < lebar(G[i], G[i + 1])) i = k; if (lebar(G[i], G[i + 1]) > BEDA) break; G.splice(i, 2, G[i].concat(G[i + 1])); }
+      const isi = T.m.map(() => 0), kel = z.map((v) => { const e = T.m.map((q) => Math.abs(v - q)), k = e.indexOf(Math.min(...e)); isi[k]++; return k; });
+      if (G.length === K && K > 1) {
+        const h = bagikan(terbaik(Q, M, harap(semua)), semua);      // dipakai kalau tidak mencampur ukuran yang jelas berbeda
+        const campur = semua.some((s) => { const L = T.m.filter((v, k) => kel.filter((q, i) => q === k && h.ukuran[i] === s).length > 0.5 * isi[k]); return L.length > 1 && L[L.length - 1] - L[0] > BEDA; });
+        if (!campur) return h;
+      }
+      // Kalau masih kelebihan, yang diberi nama adalah kelompok yang paling menonjol (pipanya besar dan banyak, jadi di depan).
+      const nilai = G.map((g) => z.reduce((s, v, i) => (g.includes(kel[i]) ? s + P[i].d ** 3 : s), 0)), pakai = G.map((g, k) => k).sort((a, b) => nilai[b] - nilai[a]).slice(0, K).sort((a, b) => a - b);
+      return { ukuran: kel.map((k) => pakai.findIndex((g) => G[g].includes(k))), ragu: 0, terlihat: m };
+    }
+    if (K < 2) return { ukuran: P.map(() => 0), ragu: 0, terlihat: m };
     // Yang ditulis lebih banyak daripada yang tampak: pipa yang sama besar tidak dibelah supaya semua ukuran terisi.
     // Kecuali di foto miring, yang ukurannya memang sulit terpisah: tulisan pengguna dipercaya asal pembagiannya bersih.
     if (m < K && miring) {
